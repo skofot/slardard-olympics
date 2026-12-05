@@ -330,7 +330,8 @@
       return { x: 0, y: 300, vx: 0, vy: 0, sp: 0, cvx: 0, cvy: 0, ang: 0, inWater: true, airTime: 0, spin: 0, lastFlip: '',
         flips: 0, maxH: 0, dir: 1, label: '', labelT: 0, swimming: false, roll: 0, rollT: 0, rolling: false,
         slide: null, stun: 0, face: 1, betweenJumps: false, sinceJump: 0, entryDir: 1, waterTurn: 0, sights: 0, prevUp: false,
-        tailPh: 0, tailAmp: 0, bend: 0, sq: 0, sqv: 0, wob: 0, wobv: 0, cav: 0, anchor: false, glide: 0 };
+        tailPh: 0, tailAmp: 0, bend: 0, sq: 0, sqv: 0, wob: 0, wobv: 0, cav: 0, anchor: false, glide: 0,
+        spK: 0, spKv: 0, spS: 0, spSv: 0, pAng: 0, capeA: 0, capeV: 0, hairA: 0, hairV: 0 };
     }
     function newChain() { return { list: [], count: {}, total: 0, mult: 0 }; }
     function resetWorld() {
@@ -382,7 +383,7 @@
         var sw2 = 170, sh2 = sw2 * sprite.height / sprite.width;
         c.drawImage(sprite, -sw2 / 2, -sh2 / 2, sw2, sh2);
       } else {
-        heroAnim = { ph: p.tailPh, amp: p.tailAmp, bend: p.bend };
+        heroAnim = { ph: p.tailPh, amp: p.tailAmp, bend: p.bend, cape: p.capeA, hair: p.hairA, wind: p.windAmt || 1 };
         hero().draw(c, p.inWater && p.swimming, state === 'play' && game.sprintT > 0);
         heroAnim = null;
       }
@@ -390,30 +391,69 @@
     // Roll around the long axis, cartoon style: the art itself is never distorted. It squashes toward a thin
     // edge (never to nothing), a band of light sweeps across it as it turns, the far side is shaded darker,
     // and swoosh streaks wrap around the body while it spins. roll = 0 is exactly the plain art.
-    var ROLL_X0 = -170, ROLL_W = 320, ROLL_R = 58;
-    var rollArt = null;
-    function drawRolled(c, roll, art) {
-      if (!rollArt) rollArt = document.createElement('canvas');
+    var ROLL_X0 = -200, ROLL_W = 380, ROLL_R = 80;
+    var rollArt = null, bentArt = null;
+    var SPINE_X = 30, SPINE_L = 190, BEND_N = 22;   // the body bends behind x = SPINE_X (shoulders / neck)
+    // sideways offset of the body at art x: a lagging curve (spK), an S-whip (spS) and a swimming wave
+    function spineY(x) {
+      if (x >= SPINE_X) { var v = (x - SPINE_X) / SPINE_L; return -(p.spK * 0.35 + p.spS * 0.5) * SPINE_L * v * v; }
+      var u = (SPINE_X - x) / SPINE_L;
+      var wave = p.tailAmp * 5 * u * u * Math.sin(p.tailPh * 0.85 - u * 4);
+      return SPINE_L * (p.spK * u * u + p.spS * Math.sin(u * Math.PI * 1.25) * u) + wave;
+    }
+    function bendAmount() { return Math.abs(p.spK) + Math.abs(p.spS) + p.tailAmp * 0.03; }
+    // Roll around the long axis, cartoon style: the art itself is never distorted. It squashes toward a thin
+    // edge (never to nothing), a band of light sweeps across it as it turns, the far side is shaded darker,
+    // and swoosh streaks wrap around the body while it spins. roll = 0 is exactly the plain art.
+    // The art is first drawn flat offscreen, then copied back in thin slices along the bent spine.
+    function drawRolled(c, roll, art, bend) {
+      if (!rollArt) { rollArt = document.createElement('canvas'); bentArt = document.createElement('canvas'); }
       var m = c.getTransform(), k = Math.min(4, Math.max(0.5, Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)));
       var W = Math.ceil(ROLL_W * k), H = Math.ceil(ROLL_R * 2 * k);
-      if (rollArt.width !== W || rollArt.height !== H) { rollArt.width = W; rollArt.height = H; }
+      if (rollArt.width !== W || rollArt.height !== H) { rollArt.width = bentArt.width = W; rollArt.height = bentArt.height = H; }
       var a = rollArt.getContext('2d');
       a.setTransform(1, 0, 0, 1, 0, 0); a.clearRect(0, 0, W, H);
       a.setTransform(k, 0, 0, k, -ROLL_X0 * k, ROLL_R * k);
       art(a);
-      var cr = Math.cos(roll), sr = Math.sin(roll), side = Math.abs(sr);
-      // shading, painted only onto the hero's own pixels
       a.setTransform(1, 0, 0, 1, 0, 0);
-      a.globalCompositeOperation = 'source-atop';
-      var dark = side * 0.3 + (cr < 0 ? 0.12 : 0), b = clamp(0.5 - sr * 0.3, 0.12, 0.88);
-      var g = a.createLinearGradient(0, 0, 0, H);
-      g.addColorStop(0, 'rgba(0,18,34,' + dark.toFixed(3) + ')');
-      g.addColorStop(b - 0.1, 'rgba(0,18,34,' + (dark * 0.5).toFixed(3) + ')');
-      g.addColorStop(b, 'rgba(255,255,255,' + (side * 0.28).toFixed(3) + ')');
-      g.addColorStop(b + 0.1, 'rgba(0,18,34,' + (dark * 0.5).toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(0,18,34,' + dark.toFixed(3) + ')');
-      a.fillStyle = g; a.fillRect(0, 0, W, H);
-      a.globalCompositeOperation = 'source-over';
+      var out = rollArt;
+      if (bend) {
+        // copy the flat art back in slices that follow the spine; slices overlap a little so no seams show
+        var b = bentArt.getContext('2d');
+        b.setTransform(1, 0, 0, 1, 0, 0); b.clearRect(0, 0, W, H);
+        var sw = ROLL_W / BEND_N;
+        for (var i = 0; i < BEND_N; i++) {
+          var x0 = ROLL_X0 + i * sw, xm = x0 + sw / 2;
+          if (x0 >= SPINE_X + 40) {   // the front stays almost rigid: copy the rest in one piece
+            var dyF = spineY(SPINE_X + 40), slopeF = (spineY(SPINE_X + 41) - spineY(SPINE_X + 39)) / 2;
+            b.setTransform(k, 0, 0, k, -ROLL_X0 * k, ROLL_R * k);
+            b.translate(x0, dyF); b.rotate(Math.atan(slopeF));
+            b.drawImage(rollArt, (x0 - ROLL_X0) * k, 0, W - (x0 - ROLL_X0) * k, H, 0, -ROLL_R, ROLL_X0 + ROLL_W - x0, ROLL_R * 2);
+            break;
+          }
+          var dy = spineY(xm), slope = (spineY(xm + 1) - spineY(xm - 1)) / 2;
+          b.setTransform(k, 0, 0, k, -ROLL_X0 * k, ROLL_R * k);
+          b.translate(xm, dy); b.rotate(Math.atan(slope));
+          var ov = 1.2;   // overlap in art units
+          b.drawImage(rollArt, Math.max(0, (x0 - ov - ROLL_X0) * k), 0, (sw + ov * 2) * k, H, -sw / 2 - ov, -ROLL_R, sw + ov * 2, ROLL_R * 2);
+        }
+        b.setTransform(1, 0, 0, 1, 0, 0);
+        out = bentArt; a = b;
+      }
+      var cr = Math.cos(roll), sr = Math.sin(roll), side = Math.abs(sr);
+      if (side > 0.001 || cr < 0) {
+        // shading, painted only onto the hero's own pixels
+        a.globalCompositeOperation = 'source-atop';
+        var dark = side * 0.3 + (cr < 0 ? 0.12 : 0), bb = clamp(0.5 - sr * 0.3, 0.12, 0.88);
+        var g = a.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, 'rgba(0,18,34,' + dark.toFixed(3) + ')');
+        g.addColorStop(bb - 0.1, 'rgba(0,18,34,' + (dark * 0.5).toFixed(3) + ')');
+        g.addColorStop(bb, 'rgba(255,255,255,' + (side * 0.28).toFixed(3) + ')');
+        g.addColorStop(bb + 0.1, 'rgba(0,18,34,' + (dark * 0.5).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(0,18,34,' + dark.toFixed(3) + ')');
+        a.fillStyle = g; a.fillRect(0, 0, W, H);
+        a.globalCompositeOperation = 'source-over';
+      }
       // squash toward the edge, flipping over at the half turn, but never thinner than about a quarter
       var sy = (cr < 0 ? -1 : 1) * Math.max(Math.abs(cr), 0.26);
       // swoosh streaks: the half behind the hero first, then the hero, then the half in front
@@ -430,7 +470,7 @@
       }
       swoosh(false);
       c.save(); c.scale(1, sy);
-      c.drawImage(rollArt, ROLL_X0, -ROLL_R, ROLL_W, ROLL_R * 2);
+      c.drawImage(out, ROLL_X0, -ROLL_R, ROLL_W, ROLL_R * 2);
       c.restore();
       swoosh(true);
     }
@@ -661,7 +701,7 @@
           parts.push({ k: 'spark', x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: rand(0.4, 1), r: rand(4, 12), c: i % 3 ? 'hsl(' + Math.floor(rand(15, 45)) + ',100%,' + Math.floor(rand(50, 70)) + '%)' : 'rgba(60,60,60,0.7)' });
         }
         rings.push({ x: p.x, r: 0, max: 260, life: 0, dur: 0.45, y: p.y, c: '#ffb347' });
-        shake = Math.max(shake, 18); p.sq = -0.3; p.sqv = 0;
+        shake = Math.max(shake, 18); p.sq = -0.3; p.sqv = 0; p.spSv += 2.6;
         if (p.y > -40 && p.y < 60) spray(p.x, 30, { big: true });
         for (var j = 0; j < creeps.length; j++) {
           var c = creeps[j];
@@ -788,7 +828,7 @@
       p.rollT = 0; p.dir = Math.cos(p.ang) >= 0 ? 1 : -1; p.labelT = 0; p.anchor = false; p.glide = 0;
       p.carousel = !!(curInp.left || curInp.right);
       var sp = speedNow();
-      p.sq = 0.16; p.sqv = 0;
+      p.sq = 0.16; p.sqv = 0; p.spSv += (Math.random() < 0.5 ? -1 : 1) * 1.4; p.capeV += rand(-4, 4);
       if (sp > 300) { spray(p.x, sp / PXF, { k: 1.2 }); if (state === 'play') sfx.splash(false); }
       if (state !== 'play') return;
       if (mode().id === 'highjump' && sp > 300 && game.time > 0) {
@@ -847,6 +887,7 @@
         spray(p.x, Math.max(Math.abs(p.vy) / PXF * (d * 180 / Math.PI) / 100 * 2.5, 8), { big: true, wide: 2 });
         bubbleBurst(p.x, 40, 28, 70);
         p.sq = -0.32; p.sqv = 0; p.wobv = (Math.random() < 0.5 ? -1 : 1) * 7;
+        p.spSv += (Math.random() < 0.5 ? -1 : 1) * 2.6; p.spKv += (Math.random() < 0.5 ? -1 : 1) * 1.8; p.capeV += rand(-9, 9); p.hairV += rand(-7, 7);
         if (play) {
           var lostB = game.boost > 0 || game.slideBoost > 0;
           game.boost = 0; game.slideBoost = 0;
@@ -862,7 +903,7 @@
         // a perfect rip barely splashes: just a crisp ring and a column of bubbles
         spray(p.x, Math.max(Math.abs(p.vy) / PXF * (d * 180 / Math.PI) / 100 * 2.5, 3) * (perfect ? 0.4 : 1), { k: 1.6 });
         if (perfect) { bubbleBurst(p.x, 50, 36, 90); ripple(p.x, 40); }
-        p.sq = 0.24; p.sqv = 0; p.cav = 0.45;
+        p.sq = 0.24; p.sqv = 0; p.cav = 0.45; p.spSv += (Math.random() < 0.5 ? -1 : 1) * 1.3;
         if (play) sfx.splash(false);
         if (real && play && p.airTime > NICE_AIR) {
           var gain = (2 + game.chain.list.length / 3) * PXF * (perfect ? 1.6 : 1);
@@ -1123,6 +1164,26 @@
       p.sqv += (-320 * p.sq - 16 * p.sqv) * dt; p.sq += p.sqv * dt;
       p.wobv += (-260 * p.wob - 9 * p.wobv) * dt; p.wob += p.wobv * dt;
       if (Math.abs(p.sq) < 0.002 && Math.abs(p.sqv) < 0.01) p.sq = p.sqv = 0;
+      // flexible spine: the body lags behind the way the head turns, overshoots and springs back.
+      // spK = a smooth curve (tail swung to one side), spS = an S-shaped whip from impacts.
+      var dA = wrapAng(p.ang - p.pAng); p.pAng = p.ang;
+      var fc = p.face || 1, om = dA / Math.max(dt, 1e-4);
+      var limp = p.stun > 0;                       // stunned after a flop: floppy as a noodle
+      var kT = p.slide ? 0 : clamp(om * 0.045 * fc, -0.26, 0.26);
+      var stiff = limp ? 38 : p.inWater ? 95 : 75, damp = limp ? 3.2 : p.inWater ? 10 : 7;
+      p.spKv += (-(p.spK - kT) * stiff - p.spKv * damp) * dt; p.spK += p.spKv * dt;
+      p.spSv += (-p.spS * stiff * 1.6 - p.spSv * damp * 0.8) * dt; p.spS += p.spSv * dt;
+      p.spK = clamp(p.spK, -0.4, 0.4); p.spS = clamp(p.spS, -0.35, 0.35);
+      // loose cloth and hair: they keep their direction when the body turns, then trail into the oncoming flow
+      var spd0 = Math.hypot(p.vx, p.vy) + (p.inWater ? p.sp : 0);
+      var fx = p.inWater ? -Math.cos(p.ang) * p.sp : -p.vx, fy = (p.inWater ? -Math.sin(p.ang) * p.sp : -p.vy) + (p.inWater ? -60 : 260);
+      var ca = Math.cos(p.ang), sa = Math.sin(p.ang), lx = fx * ca + fy * sa, ly = (-fx * sa + fy * ca) * fc;
+      var flowA = clamp(wrapAng(Math.atan2(-ly, -lx)), -1.5, 1.5) * clamp(Math.hypot(lx, ly) / 500, 0, 1);
+      p.capeA -= dA * fc * 0.8; p.hairA -= dA * fc * 0.65;
+      p.capeV += (-(p.capeA - flowA) * 55 - p.capeV * 5.5) * dt; p.capeA += p.capeV * dt;
+      p.hairV += (-(p.hairA - flowA * 0.8) * 80 - p.hairV * 7) * dt; p.hairA += p.hairV * dt;
+      p.capeA = clamp(p.capeA, -1.7, 1.7); p.hairA = clamp(p.hairA, -1.3, 1.3);
+      p.windAmt = clamp(spd0 / 1400, 0.25, 1.3);
       if (p.cav > 0) {
         // a streak of bubbles dragged down behind a clean entry
         p.cav -= dt;
@@ -1174,7 +1235,7 @@
             game.boost = 0; game.slideBoost = 0;
             popup(p.x, p.y, 'BONK! Boost lost', '#ffb3a8', 24, { dy: -70, follow: true, max: 1.4 });
             shake = Math.max(shake, 12); sfx.flop();
-            p.sq = -0.3; p.sqv = 0; p.wobv = (Math.random() < 0.5 ? -1 : 1) * 6;
+            p.sq = -0.3; p.sqv = 0; p.wobv = (Math.random() < 0.5 ? -1 : 1) * 6; p.spSv += (Math.random() < 0.5 ? -1 : 1) * 2.4;
             for (var du = 0; du < 22; du++) parts.push({ k: 'spark', x: p.x + rand(-50, 50), y: SEABED - rand(0, 20), vx: rand(-160, 160), vy: -rand(30, 150), life: 0, max: rand(0.8, 1.6), r: rand(4, 9), c: 'rgba(214,190,130,0.55)' });
             bankCombo();
           } else if (p.vy > 0) { p.cvy = Math.min(p.cvy, 0); p.ang = wrapAng(p.ang - 0.5 * Math.sign(Math.sin(p.ang)) * dt); }
@@ -1835,21 +1896,34 @@
     // (the hands are the aiming point), a teal-and-gold cape and big silver-lavender hair streaming back.
     function drawRanger(c, swim, sprinting) {
       var w = wag(swim, 11), flow = t * 8;
+      var HA = heroAnim || {}, capeA = HA.cape || 0, hairA = HA.hair || 0, wind = HA.wind == null ? 1 : HA.wind;
       c.lineCap = 'round'; c.lineJoin = 'round';
-      // cape: billows back from the shoulders over her back and past her feet
-      var cape = [];
-      for (var k = 0; k <= 7; k++) cape.push([30 - k * 14, -12 - k * 0.4 + Math.sin(flow - k * 0.85) * (1 + k * 1.2) + w * k * 0.15]);
+      // cloth and hair hang off springs: each point swings about its root by more the further out it is
+      function swing(pt, ox, oy, ang) {
+        var cs0 = Math.cos(ang), sn0 = Math.sin(ang), dx = pt[0] - ox, dy = pt[1] - oy;
+        return [ox + dx * cs0 - dy * sn0, oy + dx * sn0 + dy * cs0];
+      }
+      function capeAng(f) { return capeA * Math.pow(f, 1.3); }
+      // cape: billows back from the shoulders over her back and past her feet, flapping harder the faster she goes
+      var cape = [], capeLo = [];
+      for (var k = 0; k <= 7; k++) {
+        var fl = Math.sin(flow * (0.7 + wind * 0.5) - k * 0.85) * (1 + k * 1.2) * wind;
+        var base = [30 - k * 14, -12 - k * 0.4 + fl + w * k * 0.15];
+        cape.push(swing(base, 30, -8, capeAng(k / 7)));
+        capeLo.push(swing([base[0] + 3, base[1] + 13 + k * 0.8 + Math.sin(flow * 1.2 - k) * 2 * wind], 30, -8, capeAng(k / 7)));
+      }
       var cg = c.createLinearGradient(30, 0, -64, 0);
       cg.addColorStop(0, '#1f8f8a'); cg.addColorStop(1, '#2bb3a8');
       c.fillStyle = cg; c.strokeStyle = '#145a5a'; c.lineWidth = 1.8;
       c.beginPath(); c.moveTo(cape[0][0], cape[0][1]);
       for (var ck = 1; ck < cape.length; ck++) c.quadraticCurveTo((cape[ck - 1][0] + cape[ck][0]) / 2, cape[ck - 1][1] - 5, cape[ck][0], cape[ck][1]);
-      var ct = cape[cape.length - 1];
-      c.quadraticCurveTo(ct[0] + 4, ct[1] + 10, ct[0] + 14, ct[1] + 12);
-      for (var cb = cape.length - 2; cb >= 1; cb--) c.lineTo(cape[cb][0] + 3, cape[cb][1] + 13 + cb * 0.8 + Math.sin(flow * 1.2 - cb) * 2);
+      var ct = cape[cape.length - 1], ca7 = capeAng(1);
+      var tc = swing([ct[0] + 4, ct[1] + 10], ct[0], ct[1], ca7 * 0.3), te = swing([ct[0] + 14, ct[1] + 12], ct[0], ct[1], ca7 * 0.3);
+      c.quadraticCurveTo(tc[0], tc[1], te[0], te[1]);
+      for (var cb = cape.length - 2; cb >= 1; cb--) c.lineTo(capeLo[cb][0], capeLo[cb][1]);
       c.lineTo(28, -4); c.closePath(); c.fill(); c.stroke();
       c.strokeStyle = '#ffc85a'; c.lineWidth = 2;
-      c.beginPath(); c.moveTo(ct[0] + 1, ct[1] + 1); c.quadraticCurveTo(ct[0] + 4, ct[1] + 10, ct[0] + 14, ct[1] + 12); c.stroke();
+      c.beginPath(); c.moveTo(ct[0] + 1, ct[1] + 1); c.quadraticCurveTo(tc[0], tc[1], te[0], te[1]); c.stroke();
       // legs in a flutter kick, teal leggings and brown boots
       var kick = swim ? Math.sin(t * 14) * 4.5 : Math.sin(t * 3) * 1.5;
       [[-1, -2], [1, 3]].forEach(function (lg) {
@@ -1894,17 +1968,22 @@
       var hair = ['#7d73bd', '#a79de0', '#d9d2f7'];
       for (var hl = 0; hl < 3; hl++) {
         var top = [], ln = 4 - hl;
-        for (var hk = 0; hk <= ln; hk++) top.push([46 - hk * 11, -24 + hl * 3 + hk * 1.4 + Math.sin(flow * 0.9 - hk * 0.85 + hl * 0.7) * (0.8 + hk * 1.1)]);
+        for (var hk = 0; hk <= ln; hk++) top.push(swing([46 - hk * 11, -24 + hl * 3 + hk * 1.4 + Math.sin(flow * (0.6 + wind * 0.45) - hk * 0.85 + hl * 0.7) * (0.8 + hk * 1.1) * wind], 42, -18, hairA * Math.pow(hk / 4, 1.2)));
         c.fillStyle = hair[hl];
         c.beginPath(); c.moveTo(top[0][0], top[0][1]);
         for (var hq = 1; hq < top.length; hq++) c.quadraticCurveTo((top[hq - 1][0] + top[hq][0]) / 2, top[hq - 1][1] - 6, top[hq][0], top[hq][1]);
-        var tip = top[top.length - 1];
-        c.quadraticCurveTo(tip[0] + 10, tip[1] + 8 - hl, tip[0] + 22, tip[1] + 5);
-        c.quadraticCurveTo(16, -8 + hl * 2, 38, -10);
+        var tip = top[top.length - 1], ha = hairA * Math.pow(ln / 4, 1.2);
+        var h1 = swing([tip[0] + 10, tip[1] + 8 - hl], tip[0], tip[1], ha * 0.3), h2 = swing([tip[0] + 22, tip[1] + 5], tip[0], tip[1], ha * 0.3);
+        var h3 = swing([16, -8 + hl * 2], 42, -18, hairA * 0.45);
+        c.quadraticCurveTo(h1[0], h1[1], h2[0], h2[1]);
+        c.quadraticCurveTo(h3[0], h3[1], 38, -10);
         c.closePath(); c.fill();
       }
       c.strokeStyle = 'rgba(255,255,255,0.45)'; c.lineWidth = 1.3;
-      for (var hs = 0; hs < 3; hs++) { c.beginPath(); c.moveTo(38, -21 + hs * 3); c.quadraticCurveTo(12, -24 + hs * 3 + Math.sin(flow - hs) * 2, -14 + hs * 6, -18 + hs * 4 + Math.sin(flow * 0.9 - 3 - hs) * 4); c.stroke(); }
+      for (var hs = 0; hs < 3; hs++) {
+        var s1 = swing([12, -24 + hs * 3 + Math.sin(flow - hs) * 2 * wind], 42, -18, hairA * 0.5), s2 = swing([-14 + hs * 6, -18 + hs * 4 + Math.sin(flow * 0.9 - 3 - hs) * 4 * wind], 42, -18, hairA * 0.95);
+        c.beginPath(); c.moveTo(38, -21 + hs * 3); c.quadraticCurveTo(s1[0], s1[1], s2[0], s2[1]); c.stroke();
+      }
       // head, tucked between the arms and looking ahead; goggles up on the forehead, one big eye
       c.fillStyle = '#f7d2b4'; c.strokeStyle = '#a8705a'; c.lineWidth = 1.6;
       c.beginPath(); c.arc(45, -11, 10.5, 0, TAU); c.fill(); c.stroke();
@@ -2466,7 +2545,8 @@
         var vbo = game.boost / PXF, ga = clamp((0.6 - 1.5 / Math.max(vbo, 0.1)) * 1.6, 0, 0.95);
         if (ga > 0) { ctx.shadowColor = 'rgba(255,255,255,' + ga.toFixed(3) + ')'; ctx.shadowBlur = Math.min(2 + vbo * 0.5, 14) * 1.9 * s * bx; }
       }
-      if (rolled) drawRolled(ctx, p.roll, drawPlayerArt);
+      var bent = bendAmount() > 0.012;
+      if (rolled || bent) drawRolled(ctx, rolled ? p.roll : 0, drawPlayerArt, bent);
       else drawPlayerArt(ctx);
       ctx.restore();
 
