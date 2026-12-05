@@ -7,9 +7,9 @@
  *   import SlardarOlympics from './SlardarOlympics';
  *   <SlardarOlympics hero="pudge" roundSeconds={90} />
  *
- * Props (all optional): hero, roundSeconds, muted, spriteUrl (same as the plain JS options), plus className and style
- * for the wrapper <div>. The canvas fills the wrapper's width at 16:9. Changing hero, roundSeconds, muted or spriteUrl
- * restarts the game. Without React: mountSlardarOlympics(element, options) returns { destroy() }.
+ * Props (all optional): hero, roundSeconds, muted, spriteUrl, tweaks, autopilot (same as the plain JS options), plus
+ * className and style for the wrapper <div>. The canvas fills the wrapper's width at 16:9. Changing any game prop
+ * restarts the game. Without React: mountSlardarOlympics(element, options) returns the handle (destroy, tune, ...).
  * Needs React 17+ and a browser; safe to import during server rendering (the game only starts in useEffect).
  */
 'use client';
@@ -26,10 +26,41 @@ export interface SlardarOlympicsOptions {
   roundSeconds?: number;
   /** Start muted (M toggles in game). */
   muted?: boolean;
+  /** Per-hero look & feel overrides, e.g. { ranger: { flex: 2 } }. Make them with hero-lab.html. */
+  tweaks?: SlardarHeroTweaks;
+  /** Let the game swim by itself (keeps running while unfocused). */
+  autopilot?: boolean;
+}
+
+/** Look & feel values for one hero. Ranges and defaults: handle.tuneSpec. Looks only: physics and scoring are unchanged. */
+export interface SlardarHeroTune {
+  size: number; stretchX: number; stretchY: number;
+  spineX: number; spineL: number; flex: number; turnLag: number; stiffness: number; damping: number; impact: number;
+  swimWave: number; squash: number; wobble: number;
+  capeStiff: number; capeDamp: number; capeLag: number; hairStiff: number; hairDamp: number; hairLag: number; flutter: number;
+}
+export type SlardarHeroTweaks = Partial<Record<SlardarHeroId, Partial<SlardarHeroTune>>>;
+
+export interface SlardarTuneSpec {
+  group: string; key: keyof SlardarHeroTune; label: string; min: number; max: number; step: number; def: number;
 }
 
 export interface SlardarOlympicsHandle {
   destroy(): void;
+  /** Every tunable value with its range and default. */
+  tuneSpec: SlardarTuneSpec[];
+  heroes: { id: SlardarHeroId; name: string }[];
+  /** Override values for a hero, live. Pass null to reset that hero. */
+  tune(id: SlardarHeroId, values: Partial<SlardarHeroTune> | null): void;
+  /** The values in effect for a hero. */
+  getTune(id: SlardarHeroId): SlardarHeroTune;
+  /** Only your overrides, ready to save and pass back as the tweaks option. */
+  getTweaks(): SlardarHeroTweaks;
+  /** Jump straight into a run as this hero. */
+  play(id: SlardarHeroId, mode?: 'freestyle' | 'highjump' | 'endless'): void;
+  setAutopilot(on: boolean): void;
+  /** Shake the hero's springs to preview them. */
+  kick(kind: 'flop' | 'twist' | 'whip'): void;
 }
 
 export interface SlardarOlympicsProps extends SlardarOlympicsOptions {
@@ -42,13 +73,14 @@ export function mountSlardarOlympics(container: HTMLElement, options?: SlardarOl
   return engine.mount(container, options);
 }
 
-export default function SlardarOlympics({ hero, roundSeconds, muted, spriteUrl, className, style }: SlardarOlympicsProps) {
+export default function SlardarOlympics({ hero, roundSeconds, muted, spriteUrl, tweaks, autopilot, className, style }: SlardarOlympicsProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const tweaksKey = JSON.stringify(tweaks || {});
   useEffect(() => {
     if (!ref.current) return;
-    const game = mountSlardarOlympics(ref.current, { hero, roundSeconds, muted, spriteUrl });
+    const game = mountSlardarOlympics(ref.current, { hero, roundSeconds, muted, spriteUrl, tweaks: JSON.parse(tweaksKey), autopilot });
     return () => game.destroy();
-  }, [hero, roundSeconds, muted, spriteUrl]);
+  }, [hero, roundSeconds, muted, spriteUrl, tweaksKey, autopilot]);
   return <div ref={ref} className={className} style={style} />;
 }
 
@@ -71,6 +103,31 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
     var SURF_FRICTION = 0.2 * PXF2, STAR_FRICTION = 0.075 * PXF2;
     var COMBO_GAP = 1;                // seconds underwater (not rolling) before the combo is banked
     var HERO_SCALE = 0.78;            // hero length ~ the original dolphin's share of the screen
+    // How each hero looks and moves: every value here can be overridden per hero with the `tweaks` mount option
+    // (or live with instance.tune(); hero-lab.html is a slider page for it). Looks and feel only: physics,
+    // hit boxes and scoring are unchanged.
+    var TUNE_SPEC = [
+      { group: 'Shape', key: 'size', label: 'Size', min: 0.5, max: 1.8, step: 0.01, def: 1 },
+      { group: 'Shape', key: 'stretchX', label: 'Length', min: 0.6, max: 1.6, step: 0.01, def: 1 },
+      { group: 'Shape', key: 'stretchY', label: 'Thickness', min: 0.6, max: 1.6, step: 0.01, def: 1 },
+      { group: 'Spine', key: 'spineX', label: 'Bend starts at (x)', min: -40, max: 80, step: 1, def: 30 },
+      { group: 'Spine', key: 'spineL', label: 'Bendy length', min: 60, max: 300, step: 1, def: 190 },
+      { group: 'Spine', key: 'flex', label: 'Flexibility', min: 0, max: 3, step: 0.01, def: 1 },
+      { group: 'Spine', key: 'turnLag', label: 'Lag behind turns', min: 0, max: 3, step: 0.01, def: 1 },
+      { group: 'Spine', key: 'stiffness', label: 'Springiness (stiff)', min: 0.2, max: 3, step: 0.01, def: 1 },
+      { group: 'Spine', key: 'damping', label: 'Settling (damping)', min: 0.1, max: 3, step: 0.01, def: 1 },
+      { group: 'Spine', key: 'impact', label: 'Impact whip', min: 0, max: 3, step: 0.01, def: 1 },
+      { group: 'Motion', key: 'swimWave', label: 'Swim wave', min: 0, max: 4, step: 0.01, def: 1 },
+      { group: 'Motion', key: 'squash', label: 'Squash & stretch', min: 0, max: 3, step: 0.01, def: 1 },
+      { group: 'Motion', key: 'wobble', label: 'Wobble', min: 0, max: 3, step: 0.01, def: 1 },
+      { group: 'Cloth & hair', key: 'capeStiff', label: 'Cape stiffness', min: 5, max: 200, step: 1, def: 55 },
+      { group: 'Cloth & hair', key: 'capeDamp', label: 'Cape damping', min: 0.5, max: 20, step: 0.1, def: 5.5 },
+      { group: 'Cloth & hair', key: 'capeLag', label: 'Cape lag', min: 0, max: 1.5, step: 0.01, def: 0.8 },
+      { group: 'Cloth & hair', key: 'hairStiff', label: 'Hair stiffness', min: 5, max: 250, step: 1, def: 80 },
+      { group: 'Cloth & hair', key: 'hairDamp', label: 'Hair damping', min: 0.5, max: 20, step: 0.1, def: 7 },
+      { group: 'Cloth & hair', key: 'hairLag', label: 'Hair lag', min: 0, max: 1.5, step: 0.01, def: 0.65 },
+      { group: 'Cloth & hair', key: 'flutter', label: 'Flutter', min: 0, max: 3, step: 0.01, def: 1 }
+    ];
     var VIEW_H = 900;                 // camera view height: locked on the hero, no zoom
     var TRAIL_W = 42;                 // star trail catch radius
     var TRAIL_WRAP = 19000;           // the sky repeats sideways every this many units
@@ -165,6 +222,22 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       if (!container) throw new Error('SlardarOlympics.mount: container element required');
       options = options || {};
       var ROUND = options.roundSeconds > 0 ? options.roundSeconds : 120;
+      // per-hero look & feel: spec defaults, then the hero's own (HEROES[].tune), then options.tweaks / instance.tune()
+      var userTweaks = {};
+      (function () { var tw = options.tweaks || {}; for (var id in tw) if (tw[id]) userTweaks[id] = Object.assign({}, tw[id]); })();
+      var tuneCache = {};
+      function tuneFor(id) {
+        if (tuneCache[id]) return tuneCache[id];
+        var o = {}, hd = null;
+        for (var i = 0; i < TUNE_SPEC.length; i++) o[TUNE_SPEC[i].key] = TUNE_SPEC[i].def;
+        for (var j = 0; j < HEROES.length; j++) if (HEROES[j].id === id) hd = HEROES[j].tune;
+        if (hd) Object.assign(o, hd);
+        var u = userTweaks[id];
+        if (u) for (var k in u) if (o.hasOwnProperty(k) && typeof u[k] === 'number' && isFinite(u[k])) o[k] = u[k];
+        return (tuneCache[id] = o);
+      }
+      function TU() { return tuneFor(HEROES[heroIdx].id); }
+      var autopilot = !!options.autopilot;   // the game swims for you (hero-lab preview); keeps running unfocused
 
       // ---------- DOM ----------
       var canvas = document.createElement('canvas');
@@ -412,24 +485,24 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       var ROLL_X0 = -200, ROLL_W = 380, ROLL_R = 80;
       var rollArt = null, bentArt = null;
       // the body bends behind x = SPINE_X (shoulders / neck) over SPINE_L units; heroes can override with spine: { x, L, flex }
-      var SPINE_X = 30, SPINE_L = 190, SPINE_F = 1, BEND_N = 22;
+      var SPINE_X = 30, SPINE_L = 190, SPINE_F = 1, SPINE_W = 1, BEND_N = 22;
       // sideways offset of the body at art x: a lagging curve (spK), an S-whip (spS) and a swimming wave
       function spineY(x) {
         var K = p.spK * SPINE_F, S = p.spS * SPINE_F;
         if (x >= SPINE_X) { var v = (x - SPINE_X) / SPINE_L; return -(K * 0.35 + S * 0.5) * SPINE_L * v * v; }
         var u = (SPINE_X - x) / SPINE_L;
-        var wave = p.tailAmp * 5 * u * u * Math.sin(p.tailPh * 0.85 - u * 4);
+        var wave = p.tailAmp * 5 * SPINE_W * u * u * Math.sin(p.tailPh * 0.85 - u * 4);
         return SPINE_L * (K * u * u + S * Math.sin(u * Math.PI * 1.25) * u) + wave;
       }
-      function bendAmount() { return Math.abs(p.spK) + Math.abs(p.spS) + p.tailAmp * 0.03; }
+      function bendAmount() { var tu = TU(); return (Math.abs(p.spK) + Math.abs(p.spS)) * tu.flex + p.tailAmp * 0.03 * tu.swimWave; }
       // Roll around the long axis, cartoon style: the art itself is never distorted. It squashes toward a thin
       // edge (never to nothing), a band of light sweeps across it as it turns, the far side is shaded darker,
       // and swoosh streaks wrap around the body while it spins. roll = 0 is exactly the plain art.
       // The art is first drawn flat offscreen, then copied back in thin slices along the bent spine.
       function drawRolled(c, roll, art, bend) {
         if (!rollArt) { rollArt = document.createElement('canvas'); bentArt = document.createElement('canvas'); }
-        var hs = sprite ? null : hero().spine;
-        SPINE_X = hs ? hs.x : 30; SPINE_L = hs ? hs.L : 190; SPINE_F = hs ? hs.flex : 1;
+        var tu = TU();
+        SPINE_X = tu.spineX; SPINE_L = tu.spineL; SPINE_F = tu.flex; SPINE_W = tu.swimWave;
         var m = c.getTransform(), k = Math.min(4, Math.max(0.5, Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)));
         var W = Math.ceil(ROLL_W * k), H = Math.ceil(ROLL_R * 2 * k);
         if (rollArt.width !== W || rollArt.height !== H) { rollArt.width = bentArt.width = W; rollArt.height = bentArt.height = H; }
@@ -723,7 +796,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
             parts.push({ k: 'spark', x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: rand(0.4, 1), r: rand(4, 12), c: i % 3 ? 'hsl(' + Math.floor(rand(15, 45)) + ',100%,' + Math.floor(rand(50, 70)) + '%)' : 'rgba(60,60,60,0.7)' });
           }
           rings.push({ x: p.x, r: 0, max: 260, life: 0, dur: 0.45, y: p.y, c: '#ffb347' });
-          shake = Math.max(shake, 18); p.sq = -0.3; p.sqv = 0; p.spSv += 2.6;
+          shake = Math.max(shake, 18); p.sq = -0.3; p.sqv = 0; p.spSv += 2.6 * TU().impact;
           if (p.y > -40 && p.y < 60) spray(p.x, 30, { big: true });
           for (var j = 0; j < creeps.length; j++) {
             var c = creeps[j];
@@ -850,7 +923,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         p.rollT = 0; p.dir = Math.cos(p.ang) >= 0 ? 1 : -1; p.labelT = 0; p.anchor = false; p.glide = 0;
         p.carousel = !!(curInp.left || curInp.right);
         var sp = speedNow();
-        p.sq = 0.16; p.sqv = 0; p.spSv += (Math.random() < 0.5 ? -1 : 1) * 1.4; p.capeV += rand(-4, 4);
+        p.sq = 0.16; p.sqv = 0; p.spSv += (Math.random() < 0.5 ? -1 : 1) * TU().impact * 1.4; p.capeV += rand(-4, 4);
         if (sp > 300) { spray(p.x, sp / PXF, { k: 1.2 }); if (state === 'play') sfx.splash(false); }
         if (state !== 'play') return;
         if (mode().id === 'highjump' && sp > 300 && game.time > 0) {
@@ -909,7 +982,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
           spray(p.x, Math.max(Math.abs(p.vy) / PXF * (d * 180 / Math.PI) / 100 * 2.5, 8), { big: true, wide: 2 });
           bubbleBurst(p.x, 40, 28, 70);
           p.sq = -0.32; p.sqv = 0; p.wobv = (Math.random() < 0.5 ? -1 : 1) * 7;
-          p.spSv += (Math.random() < 0.5 ? -1 : 1) * 2.6; p.spKv += (Math.random() < 0.5 ? -1 : 1) * 1.8; p.capeV += rand(-9, 9); p.hairV += rand(-7, 7);
+          p.spSv += (Math.random() < 0.5 ? -1 : 1) * TU().impact * 2.6; p.spKv += (Math.random() < 0.5 ? -1 : 1) * TU().impact * 1.8; p.capeV += rand(-9, 9); p.hairV += rand(-7, 7);
           if (play) {
             var lostB = game.boost > 0 || game.slideBoost > 0;
             game.boost = 0; game.slideBoost = 0;
@@ -925,7 +998,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
           // a perfect rip barely splashes: just a crisp ring and a column of bubbles
           spray(p.x, Math.max(Math.abs(p.vy) / PXF * (d * 180 / Math.PI) / 100 * 2.5, 3) * (perfect ? 0.4 : 1), { k: 1.6 });
           if (perfect) { bubbleBurst(p.x, 50, 36, 90); ripple(p.x, 40); }
-          p.sq = 0.24; p.sqv = 0; p.cav = 0.45; p.spSv += (Math.random() < 0.5 ? -1 : 1) * 1.3;
+          p.sq = 0.24; p.sqv = 0; p.cav = 0.45; p.spSv += (Math.random() < 0.5 ? -1 : 1) * TU().impact * 1.3;
           if (play) sfx.splash(false);
           if (real && play && p.airTime > NICE_AIR) {
             var gain = (2 + game.chain.list.length / 3) * PXF * (perfect ? 1.6 : 1);
@@ -1191,8 +1264,9 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         var dA = wrapAng(p.ang - p.pAng); p.pAng = p.ang;
         var fc = p.face || 1, om = dA / Math.max(dt, 1e-4);
         var limp = p.stun > 0;                       // stunned after a flop: floppy as a noodle
-        var kT = p.slide ? 0 : clamp(om * 0.045 * fc, -0.26, 0.26);
-        var stiff = limp ? 38 : p.inWater ? 95 : 75, damp = limp ? 3.2 : p.inWater ? 10 : 7;
+        var tu = TU();
+        var kT = p.slide ? 0 : clamp(om * 0.045 * tu.turnLag * fc, -0.26 * Math.max(1, tu.turnLag), 0.26 * Math.max(1, tu.turnLag));
+        var stiff = (limp ? 38 : p.inWater ? 95 : 75) * tu.stiffness, damp = (limp ? 3.2 : p.inWater ? 10 : 7) * tu.damping;
         p.spKv += (-(p.spK - kT) * stiff - p.spKv * damp) * dt; p.spK += p.spKv * dt;
         p.spSv += (-p.spS * stiff * 1.6 - p.spSv * damp * 0.8) * dt; p.spS += p.spSv * dt;
         p.spK = clamp(p.spK, -0.4, 0.4); p.spS = clamp(p.spS, -0.35, 0.35);
@@ -1201,11 +1275,11 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         var fx = p.inWater ? -Math.cos(p.ang) * p.sp : -p.vx, fy = (p.inWater ? -Math.sin(p.ang) * p.sp : -p.vy) + (p.inWater ? -60 : 260);
         var ca = Math.cos(p.ang), sa = Math.sin(p.ang), lx = fx * ca + fy * sa, ly = (-fx * sa + fy * ca) * fc;
         var flowA = clamp(wrapAng(Math.atan2(-ly, -lx)), -1.5, 1.5) * clamp(Math.hypot(lx, ly) / 500, 0, 1);
-        p.capeA -= dA * fc * 0.8; p.hairA -= dA * fc * 0.65;
-        p.capeV += (-(p.capeA - flowA) * 55 - p.capeV * 5.5) * dt; p.capeA += p.capeV * dt;
-        p.hairV += (-(p.hairA - flowA * 0.8) * 80 - p.hairV * 7) * dt; p.hairA += p.hairV * dt;
+        p.capeA -= dA * fc * tu.capeLag; p.hairA -= dA * fc * tu.hairLag;
+        p.capeV += (-(p.capeA - flowA) * tu.capeStiff - p.capeV * tu.capeDamp) * dt; p.capeA += p.capeV * dt;
+        p.hairV += (-(p.hairA - flowA * 0.8) * tu.hairStiff - p.hairV * tu.hairDamp) * dt; p.hairA += p.hairV * dt;
         p.capeA = clamp(p.capeA, -1.7, 1.7); p.hairA = clamp(p.hairA, -1.3, 1.3);
-        p.windAmt = clamp(spd0 / 1400, 0.25, 1.3);
+        p.windAmt = clamp(spd0 / 1400, 0.25, 1.3) * tu.flutter;
         if (p.cav > 0) {
           // a streak of bubbles dragged down behind a clean entry
           p.cav -= dt;
@@ -1257,7 +1331,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
               game.boost = 0; game.slideBoost = 0;
               popup(p.x, p.y, 'BONK! Boost lost', '#ffb3a8', 24, { dy: -70, follow: true, max: 1.4 });
               shake = Math.max(shake, 12); sfx.flop();
-              p.sq = -0.3; p.sqv = 0; p.wobv = (Math.random() < 0.5 ? -1 : 1) * 6; p.spSv += (Math.random() < 0.5 ? -1 : 1) * 2.4;
+              p.sq = -0.3; p.sqv = 0; p.wobv = (Math.random() < 0.5 ? -1 : 1) * 6; p.spSv += (Math.random() < 0.5 ? -1 : 1) * TU().impact * 2.4;
               for (var du = 0; du < 22; du++) parts.push({ k: 'spark', x: p.x + rand(-50, 50), y: SEABED - rand(0, 20), vx: rand(-160, 160), vy: -rand(30, 150), life: 0, max: rand(0.8, 1.6), r: rand(4, 9), c: 'rgba(214,190,130,0.55)' });
               bankCombo();
             } else if (p.vy > 0) { p.cvy = Math.min(p.cvy, 0); p.ang = wrapAng(p.ang - 0.5 * Math.sign(Math.sin(p.ang)) * dt); }
@@ -1462,9 +1536,9 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       function update(dt) {
         t += dt;
         selPulse = Math.max(0, selPulse - dt * 4);
-        if (state === 'play' && (!focused || paused)) return; // paused, or waiting for focus
+        if (state === 'play' && ((!focused && !autopilot) || paused)) return; // paused, or waiting for focus
         var steps = Math.ceil(dt / (1 / 120)), h = dt / steps;
-        var inp = state === 'play' ? (game.ending ? {} : inputNow()) : state === 'title' ? aiInput() : {};
+        var inp = state === 'play' ? (game.ending ? {} : autopilot ? aiInput() : inputNow()) : state === 'title' ? aiInput() : {};
         // Siren Song: the world (and you) run slow, the round clock doesn't
         var real = dt;
         flashA = Math.max(0, flashA - real * 2.6);
@@ -2163,7 +2237,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         { id: 'pudge', name: 'Pudge', ability: 'Meat Hook', ult: 'DISMEMBER!', color: '#ff7fb4', tag: 'Fresh meat... on a pool float!', draw: drawPudge },
         { id: 'naga', name: 'Naga Siren', ability: 'Siren Song', ult: 'SONG OF THE SIREN!', color: '#2f9a84', tag: 'The Slithereen royal guard dives in', draw: drawNaga },
         { id: 'ranger', name: 'Ranger', ability: 'Gust Dash', ult: 'CYCLONE!', color: '#ffc85a', tag: 'A wild-coast ranger who swims with the wind at her back', draw: drawRanger,
-          spine: { x: 46, L: 120, flex: 1.35 } }   // a person: the whole back and waist flex, from the neck down
+          tune: { spineX: 46, spineL: 120, flex: 1.35 } }   // a person: the whole back and waist flex, from the neck down
       ];
       var heroIdx = 0;
       (function () {
@@ -2550,10 +2624,11 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         }
         ctx.save();
         ctx.translate(p.x, p.y);
-        ctx.rotate(p.ang + p.wob);
-        var cs = HERO_SCALE;
+        var tuD = TU();
+        ctx.rotate(p.ang + p.wob * tuD.wobble);
+        var cs = HERO_SCALE * tuD.size, sqD = p.sq * tuD.squash;
         // corkscrew = roll around the long axis; sq = squash & stretch along the body
-        ctx.scale(cs * (1 + p.sq), cs * (1 - p.sq * 0.6) * (p.face || 1));
+        ctx.scale(cs * tuD.stretchX * (1 + sqD), cs * tuD.stretchY * (1 - sqD * 0.6) * (p.face || 1));
         var rolled = Math.cos(p.roll || 0) < 0.9995;   // any roll that isn't a full turn
         if (game && game.haste > 0 && state === 'play') {
           ctx.fillStyle = 'rgba(255,80,60,0.18)';
@@ -2745,7 +2820,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         }
         if (state === 'title') drawTitle();
         else if (state === 'results') drawResults();
-        else if (!focused || paused) drawPaused();
+        else if ((!focused && !autopilot) || paused) drawPaused();
       }
 
       function abilityIcon(id, ax, ay, as) {
@@ -3229,6 +3304,35 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       syncLoop();
 
       return {
+        /** Every tunable value: [{ group, key, label, min, max, step, def }]. */
+        tuneSpec: TUNE_SPEC.map(function (d) { return Object.assign({}, d); }),
+        heroes: HEROES.map(function (h) { return { id: h.id, name: h.name }; }),
+        /** Override look & feel values for a hero, live: tune('ranger', { flex: 2 }). Pass null to reset that hero. */
+        tune: function (id, values) {
+          if (values === null) delete userTweaks[id];
+          else userTweaks[id] = Object.assign(userTweaks[id] || {}, values || {});
+          tuneCache = {};
+        },
+        /** The values in effect for a hero (defaults, the hero's own, then your overrides). */
+        getTune: function (id) { return Object.assign({}, tuneFor(id)); },
+        /** Only your overrides, ready to save and pass back as the tweaks option. */
+        getTweaks: function () { return JSON.parse(JSON.stringify(userTweaks)); },
+        /** Jump straight into a run as this hero (mode: 'freestyle' | 'highjump' | 'endless'). */
+        play: function (id, modeId) {
+          for (var i = 0; i < HEROES.length; i++) if (HEROES[i].id === id) heroIdx = i;
+          for (var m = 0; m < MODES.length; m++) if (MODES[m].id === modeId) modeIdx = m;
+          startGame();
+        },
+        /** Let the game swim by itself (it keeps running while unfocused). */
+        setAutopilot: function (on) { autopilot = !!on; keys = {}; },
+        /** Shake the hero's springs to preview them: 'flop' | 'whip' | 'twist'. */
+        kick: function (kind) {
+          if (!p) return;
+          var s = Math.random() < 0.5 ? -1 : 1, im = TU().impact;
+          if (kind === 'flop') { p.spSv += s * 2.6 * im; p.spKv += -s * 1.8 * im; p.stun = Math.max(p.stun, 0.8); p.sq = -0.32; p.sqv = 0; p.wobv = s * 7; }
+          else if (kind === 'twist') { p.spKv += s * 3.2 * im; p.capeV += s * 10; p.hairV += s * 8; }
+          else { p.spSv += s * 1.6 * im; p.sq = 0.2; p.sqv = 0; p.capeV += -s * 6; p.hairV += -s * 5; }
+        },
         destroy: function () {
           if (destroyed) return;
           destroyed = true;

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slardar Olympics – Hero Lab</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #061626; color: #e6f4ff; font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; height: 100vh; }
+  #stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px; min-width: 0; }
+  #game { width: 100%; max-width: calc((100vh - 24px) * 16 / 9); }
+  #panel { width: 360px; flex: none; overflow-y: auto; background: #0b2135; border-left: 1px solid #1d3d5a; padding: 14px 16px 40px; }
+  h1 { font-size: 18px; margin: 0 0 10px; color: #7ff3ff; }
+  h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #ffd34d; margin: 18px 0 6px; }
+  select, button { font: inherit; color: #e6f4ff; background: #14324d; border: 1px solid #2a5577; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+  button:hover, select:hover { background: #1b4263; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  .slider { display: grid; grid-template-columns: 1fr 64px; gap: 2px 8px; align-items: center; margin: 5px 0; }
+  .slider label { font-size: 13px; color: #cfe9ff; }
+  .slider label.changed { color: #9dffb0; }
+  .slider input[type=range] { grid-column: 1 / 3; width: 100%; }
+  .slider input[type=number] { width: 64px; font: inherit; color: #e6f4ff; background: #061626; border: 1px solid #2a5577; border-radius: 4px; padding: 1px 4px; }
+  .hint { color: #8fb3cc; font-size: 12px; margin: 4px 0; }
+  #msg { color: #9dffb0; min-height: 1.4em; font-size: 12px; }
+  @media (max-width: 800px) { body { flex-direction: column; height: auto; } #panel { width: 100%; border-left: 0; } }
+</style>
+</head>
+<body>
+  <div id="stage"><div id="game"></div></div>
+  <div id="panel">
+    <h1>Hero Lab</h1>
+    <div class="row">
+      <select id="hero"></select>
+      <label><input type="checkbox" id="auto" checked> Autopilot</label>
+    </div>
+    <div class="hint">Autopilot swims for you. Turn it off and click the game to play the hero yourself.</div>
+    <div class="row">
+      <button data-kick="flop">Flop</button>
+      <button data-kick="twist">Twist</button>
+      <button data-kick="whip">Whip</button>
+      <button id="restart">Restart run</button>
+    </div>
+    <div id="sliders"></div>
+    <h2>Save</h2>
+    <div class="row">
+      <button id="resetHero">Reset this hero</button>
+      <button id="resetAll">Reset all</button>
+    </div>
+    <div class="row">
+      <button id="download">Download hero-tweaks.js</button>
+      <button id="copy">Copy JSON</button>
+    </div>
+    <div class="hint">Changes are kept in this browser. To ship them, download hero-tweaks.js and put it next to index.html
+      (it replaces the empty one). Green labels are values you changed. Double-click a slider to reset it.</div>
+    <div id="msg"></div>
+  </div>
+
+  <script src="slardar-olympics.js"></script>
+  <script>
+    var SAVE_KEY = 'slardarOlympics.labTweaks';
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}') || {}; } catch (e) { saved = {}; }
+    var heroSel = document.getElementById('hero');
+    var game = SlardarOlympics.mount(document.getElementById('game'), { tweaks: saved, autopilot: true });
+    var spec = game.tuneSpec;
+    game.heroes.forEach(function (h) { var o = document.createElement('option'); o.value = h.id; o.textContent = h.name; heroSel.appendChild(o); });
+    heroSel.value = localStorage.getItem('slardarOlympics.hero') || 'slardar';
+
+    function msg(t) { document.getElementById('msg').textContent = t; }
+    function persist() { localStorage.setItem(SAVE_KEY, JSON.stringify(game.getTweaks())); }
+    function restart() { game.play(heroSel.value, 'endless'); }
+
+    // the hero's own defaults (before your overrides), so we know what counts as "changed"
+    function baseFor(id) {
+      var mine = game.getTweaks()[id] || null;
+      game.tune(id, null);
+      var base = game.getTune(id);
+      if (mine) game.tune(id, mine);
+      return base;
+    }
+
+    function build() {
+      var id = heroSel.value, cur = game.getTune(id), base = baseFor(id), box = document.getElementById('sliders');
+      box.innerHTML = '';
+      var group = '';
+      spec.forEach(function (d) {
+        if (d.group !== group) { group = d.group; var h = document.createElement('h2'); h.textContent = group; box.appendChild(h); }
+        var wrap = document.createElement('div'); wrap.className = 'slider';
+        var lab = document.createElement('label'); lab.textContent = d.label;
+        var num = document.createElement('input'); num.type = 'number'; num.step = d.step;
+        var rng = document.createElement('input'); rng.type = 'range'; rng.min = d.min; rng.max = d.max; rng.step = d.step;
+        function show(v) { rng.value = v; num.value = +(+v).toFixed(3); lab.className = Math.abs(v - base[d.key]) > 1e-9 ? 'changed' : ''; }
+        function set(v) {
+          v = +v; if (!isFinite(v)) return;
+          var o = {}; o[d.key] = v; game.tune(id, o);
+          // drop overrides that are back at the default, so the saved file stays small
+          var tw = game.getTweaks()[id] || {};
+          if (Math.abs(v - base[d.key]) < 1e-9) { delete tw[d.key]; game.tune(id, null); if (Object.keys(tw).length) game.tune(id, tw); }
+          persist(); show(v);
+        }
+        rng.oninput = function () { set(rng.value); };
+        num.onchange = function () { set(num.value); };
+        rng.ondblclick = function () { set(base[d.key]); };
+        show(cur[d.key]);
+        wrap.appendChild(lab); wrap.appendChild(num); wrap.appendChild(rng);
+        box.appendChild(wrap);
+      });
+    }
+
+    heroSel.onchange = function () { restart(); build(); };
+    document.getElementById('auto').onchange = function (e) { game.setAutopilot(e.target.checked); if (!e.target.checked) msg('Click the game to take control.'); };
+    document.getElementById('restart').onclick = restart;
+    document.querySelectorAll('[data-kick]').forEach(function (b) { b.onclick = function () { game.kick(b.getAttribute('data-kick')); }; });
+    document.getElementById('resetHero').onclick = function () { game.tune(heroSel.value, null); persist(); build(); msg('Reset ' + heroSel.options[heroSel.selectedIndex].text + '.'); };
+    document.getElementById('resetAll').onclick = function () { game.heroes.forEach(function (h) { game.tune(h.id, null); }); persist(); build(); msg('Reset every hero.'); };
+    document.getElementById('copy').onclick = function () {
+      var txt = JSON.stringify(game.getTweaks(), null, 2);
+      (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { msg('Copied.'); }, function () { prompt('Copy this:', txt); });
+    };
+    document.getElementById('download').onclick = function () {
+      var txt = '// Hero look & feel overrides, made in hero-lab.html. index.html passes these to SlardarOlympics.mount().\n' +
+        'window.SLARDAR_TWEAKS = ' + JSON.stringify(game.getTweaks(), null, 2) + ';\n';
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([txt], { type: 'text/javascript' }));
+      a.download = 'hero-tweaks.js'; a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+      msg('Downloaded hero-tweaks.js. Put it next to index.html.');
+    };
+
+    restart(); build();
+  </script>
+</body>
+</html>

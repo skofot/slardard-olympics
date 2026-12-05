@@ -20,9 +20,9 @@ const out = `// @ts-nocheck -- the engine below is plain JS generated from slard
  *   import SlardarOlympics from './SlardarOlympics';
  *   <SlardarOlympics hero="pudge" roundSeconds={90} />
  *
- * Props (all optional): hero, roundSeconds, muted, spriteUrl (same as the plain JS options), plus className and style
- * for the wrapper <div>. The canvas fills the wrapper's width at 16:9. Changing hero, roundSeconds, muted or spriteUrl
- * restarts the game. Without React: mountSlardarOlympics(element, options) returns { destroy() }.
+ * Props (all optional): hero, roundSeconds, muted, spriteUrl, tweaks, autopilot (same as the plain JS options), plus
+ * className and style for the wrapper <div>. The canvas fills the wrapper's width at 16:9. Changing any game prop
+ * restarts the game. Without React: mountSlardarOlympics(element, options) returns the handle (destroy, tune, ...).
  * Needs React 17+ and a browser; safe to import during server rendering (the game only starts in useEffect).
  */
 'use client';
@@ -39,10 +39,41 @@ export interface SlardarOlympicsOptions {
   roundSeconds?: number;
   /** Start muted (M toggles in game). */
   muted?: boolean;
+  /** Per-hero look & feel overrides, e.g. { ranger: { flex: 2 } }. Make them with hero-lab.html. */
+  tweaks?: SlardarHeroTweaks;
+  /** Let the game swim by itself (keeps running while unfocused). */
+  autopilot?: boolean;
+}
+
+/** Look & feel values for one hero. Ranges and defaults: handle.tuneSpec. Looks only: physics and scoring are unchanged. */
+export interface SlardarHeroTune {
+  size: number; stretchX: number; stretchY: number;
+  spineX: number; spineL: number; flex: number; turnLag: number; stiffness: number; damping: number; impact: number;
+  swimWave: number; squash: number; wobble: number;
+  capeStiff: number; capeDamp: number; capeLag: number; hairStiff: number; hairDamp: number; hairLag: number; flutter: number;
+}
+export type SlardarHeroTweaks = Partial<Record<SlardarHeroId, Partial<SlardarHeroTune>>>;
+
+export interface SlardarTuneSpec {
+  group: string; key: keyof SlardarHeroTune; label: string; min: number; max: number; step: number; def: number;
 }
 
 export interface SlardarOlympicsHandle {
   destroy(): void;
+  /** Every tunable value with its range and default. */
+  tuneSpec: SlardarTuneSpec[];
+  heroes: { id: SlardarHeroId; name: string }[];
+  /** Override values for a hero, live. Pass null to reset that hero. */
+  tune(id: SlardarHeroId, values: Partial<SlardarHeroTune> | null): void;
+  /** The values in effect for a hero. */
+  getTune(id: SlardarHeroId): SlardarHeroTune;
+  /** Only your overrides, ready to save and pass back as the tweaks option. */
+  getTweaks(): SlardarHeroTweaks;
+  /** Jump straight into a run as this hero. */
+  play(id: SlardarHeroId, mode?: 'freestyle' | 'highjump' | 'endless'): void;
+  setAutopilot(on: boolean): void;
+  /** Shake the hero's springs to preview them. */
+  kick(kind: 'flop' | 'twist' | 'whip'): void;
 }
 
 export interface SlardarOlympicsProps extends SlardarOlympicsOptions {
@@ -55,13 +86,14 @@ export function mountSlardarOlympics(container: HTMLElement, options?: SlardarOl
   return engine.mount(container, options);
 }
 
-export default function SlardarOlympics({ hero, roundSeconds, muted, spriteUrl, className, style }: SlardarOlympicsProps) {
+export default function SlardarOlympics({ hero, roundSeconds, muted, spriteUrl, tweaks, autopilot, className, style }: SlardarOlympicsProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const tweaksKey = JSON.stringify(tweaks || {});
   useEffect(() => {
     if (!ref.current) return;
-    const game = mountSlardarOlympics(ref.current, { hero, roundSeconds, muted, spriteUrl });
+    const game = mountSlardarOlympics(ref.current, { hero, roundSeconds, muted, spriteUrl, tweaks: JSON.parse(tweaksKey), autopilot });
     return () => game.destroy();
-  }, [hero, roundSeconds, muted, spriteUrl]);
+  }, [hero, roundSeconds, muted, spriteUrl, tweaksKey, autopilot]);
   return <div ref={ref} className={className} style={style} />;
 }
 
