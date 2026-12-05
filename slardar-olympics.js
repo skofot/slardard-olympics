@@ -19,8 +19,7 @@
  * S or Down = roll (air: corkscrew; underwater: keeps your combo alive) and grab: swim up to the surface holding it
  * to tailslide, or hold it in front of a star trail to starslide. While sliding, let go of Down and press Up to launch.
  * Land nose-first after a real jump for a Nice Entry (raises your top speed; within 8 degrees it is a Perfect Entry
- * worth more); a flop loses all boosts. While falling, a marker on the water shows where you will hit and turns
- * green (gold for perfect) when your nose is lined up.
+ * worth more); a flop loses all boosts.
  * Keep a turn key held from the moment you leave the water until a Nice Entry for a Maelstrom.
  * Shift or Space = hero ability, P = pause, C = pause and swap hero (1-6, Left/Right or click a card; gold, speed and
  * cooldown carry over), M = mute, N = music on/off, R = restart the round (ends the run in Endless),
@@ -393,13 +392,15 @@
     // and swoosh streaks wrap around the body while it spins. roll = 0 is exactly the plain art.
     var ROLL_X0 = -200, ROLL_W = 380, ROLL_R = 80;
     var rollArt = null, bentArt = null;
-    var SPINE_X = 30, SPINE_L = 190, BEND_N = 22;   // the body bends behind x = SPINE_X (shoulders / neck)
+    // the body bends behind x = SPINE_X (shoulders / neck) over SPINE_L units; heroes can override with spine: { x, L, flex }
+    var SPINE_X = 30, SPINE_L = 190, SPINE_F = 1, BEND_N = 22;
     // sideways offset of the body at art x: a lagging curve (spK), an S-whip (spS) and a swimming wave
     function spineY(x) {
-      if (x >= SPINE_X) { var v = (x - SPINE_X) / SPINE_L; return -(p.spK * 0.35 + p.spS * 0.5) * SPINE_L * v * v; }
+      var K = p.spK * SPINE_F, S = p.spS * SPINE_F;
+      if (x >= SPINE_X) { var v = (x - SPINE_X) / SPINE_L; return -(K * 0.35 + S * 0.5) * SPINE_L * v * v; }
       var u = (SPINE_X - x) / SPINE_L;
       var wave = p.tailAmp * 5 * u * u * Math.sin(p.tailPh * 0.85 - u * 4);
-      return SPINE_L * (p.spK * u * u + p.spS * Math.sin(u * Math.PI * 1.25) * u) + wave;
+      return SPINE_L * (K * u * u + S * Math.sin(u * Math.PI * 1.25) * u) + wave;
     }
     function bendAmount() { return Math.abs(p.spK) + Math.abs(p.spS) + p.tailAmp * 0.03; }
     // Roll around the long axis, cartoon style: the art itself is never distorted. It squashes toward a thin
@@ -408,6 +409,8 @@
     // The art is first drawn flat offscreen, then copied back in thin slices along the bent spine.
     function drawRolled(c, roll, art, bend) {
       if (!rollArt) { rollArt = document.createElement('canvas'); bentArt = document.createElement('canvas'); }
+      var hs = sprite ? null : hero().spine;
+      SPINE_X = hs ? hs.x : 30; SPINE_L = hs ? hs.L : 190; SPINE_F = hs ? hs.flex : 1;
       var m = c.getTransform(), k = Math.min(4, Math.max(0.5, Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)));
       var W = Math.ceil(ROLL_W * k), H = Math.ceil(ROLL_R * 2 * k);
       if (rollArt.width !== W || rollArt.height !== H) { rollArt.width = bentArt.width = W; rollArt.height = bentArt.height = H; }
@@ -2140,7 +2143,8 @@
       { id: 'tidehunter', name: 'Tidehunter', ability: 'Anchor Drop', ult: 'RAVAGE!', color: '#6f9e4a', tag: 'The Leviathan wants that gold', draw: drawTide },
       { id: 'pudge', name: 'Pudge', ability: 'Meat Hook', ult: 'DISMEMBER!', color: '#ff7fb4', tag: 'Fresh meat... on a pool float!', draw: drawPudge },
       { id: 'naga', name: 'Naga Siren', ability: 'Siren Song', ult: 'SONG OF THE SIREN!', color: '#2f9a84', tag: 'The Slithereen royal guard dives in', draw: drawNaga },
-      { id: 'ranger', name: 'Ranger', ability: 'Gust Dash', ult: 'CYCLONE!', color: '#ffc85a', tag: 'A wild-coast ranger who swims with the wind at her back', draw: drawRanger }
+      { id: 'ranger', name: 'Ranger', ability: 'Gust Dash', ult: 'CYCLONE!', color: '#ffc85a', tag: 'A wild-coast ranger who swims with the wind at her back', draw: drawRanger,
+        spine: { x: 46, L: 120, flex: 1.35 } }   // a person: the whole back and waist flex, from the neck down
     ];
     var heroIdx = 0;
     (function () {
@@ -2581,26 +2585,6 @@
       ctx.beginPath();
       for (var x3 = left - 50; x3 <= right + 50 + step; x3 += step) { if (x3 === left - 50) ctx.moveTo(x3, waveY(x3)); else ctx.lineTo(x3, waveY(x3)); }
       ctx.stroke();
-      // entry guide: falling toward the water, a marker shows where you'll hit and whether your nose is lined up
-      if (state === 'play' && !p.inWater && !p.slide && p.vy > 0 && p.y > -1100 && p.airTime > NICE_AIR * 0.6) {
-        var tHit = (-p.y) / Math.max(p.vy, 1), ex = p.x + p.vx * tHit;
-        var vA = Math.atan2(p.vy, p.vx), off = Math.abs(angDiff(p.ang, vA));
-        var gc = off < PERFECT_ANG ? '#fff07a' : off < NICE_ANG ? '#7dff9a' : '#ff6a50';
-        var near = clamp(1 - (-p.y) / 1100, 0, 1), ea = 0.35 + 0.55 * near;
-        ctx.globalAlpha = ea * 0.55; ctx.strokeStyle = gc; ctx.lineWidth = 3; ctx.setLineDash([10, 12]); ctx.lineDashOffset = -t * 60;
-        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(ex, 0); ctx.stroke(); ctx.setLineDash([]);
-        ctx.globalAlpha = ea; ctx.lineWidth = 5;
-        var bw = 46 + 30 * (1 - near) + (off < NICE_ANG ? Math.sin(t * 18) * 4 : 0);
-        ctx.beginPath(); ctx.ellipse(ex, waveY(ex), bw, bw * 0.22, 0, 0, TAU); ctx.stroke();
-        // the ideal angle as a short tick, your nose as an arrow: line them up
-        ctx.save(); ctx.translate(ex, waveY(ex) - 20);
-        ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.moveTo(-Math.cos(vA) * 40, -Math.sin(vA) * 40); ctx.lineTo(0, 0); ctx.stroke();
-        ctx.strokeStyle = gc; ctx.lineWidth = 5; ctx.rotate(p.ang);
-        ctx.beginPath(); ctx.moveTo(-34, 0); ctx.lineTo(0, 0); ctx.moveTo(-10, -8); ctx.lineTo(0, 0); ctx.lineTo(-10, 8); ctx.stroke();
-        ctx.restore();
-        ctx.globalAlpha = 1;
-      }
 
       // crush rings
       for (var ri2 = 0; ri2 < rings.length; ri2++) {
