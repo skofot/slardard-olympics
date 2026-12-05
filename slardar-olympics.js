@@ -231,12 +231,13 @@
     var t = 0;
     var high = loadHigh(), newRecord = false;
     var hoops = [];
-    var p, game, cam, runes, creeps, parts, popups, rings, announcer, shake, endTimer, ai;
+    var p, game, cam, runes, creeps, parts, popups, rings, ripples, announcer, shake, endTimer, ai;
 
     function newPlayer() {
       return { x: 0, y: 300, vx: 0, vy: 0, sp: 0, cvx: 0, cvy: 0, ang: 0, inWater: true, airTime: 0, spin: 0, lastFlip: '',
         flips: 0, maxH: 0, dir: 1, label: '', labelT: 0, swimming: false, roll: 0, rollT: 0, rolling: false,
-        slide: null, stun: 0, face: 1, betweenJumps: false, sinceJump: 0, entryDir: 1, waterTurn: 0, sights: 0, prevUp: false };
+        slide: null, stun: 0, face: 1, betweenJumps: false, sinceJump: 0, entryDir: 1, waterTurn: 0, sights: 0, prevUp: false,
+        tailPh: 0, tailAmp: 0, bend: 0, sq: 0, sqv: 0, wob: 0, wobv: 0, cav: 0 };
     }
     function newChain() { return { list: [], count: {}, total: 0, mult: 0 }; }
     function resetWorld() {
@@ -246,7 +247,7 @@
         bestJump: 0, bestTrick: '', maxCombo: 0, maxH: 0, totalFlips: 0, starslides: 0, longestSlide: 0,
         topSpeed: 0, overtime: false, endDelay: 0, finalH: -1, bestSight: -1, trailUse: {}, ringT: 0, ghostAcc: 0, trailN: 0, trailT: 0 };
       cam = { x: p.x, y: 0, viewH: VIEW_H };
-      runes = []; creeps = []; parts = []; popups = []; rings = []; hoops = []; ghosts = [];
+      runes = []; creeps = []; parts = []; popups = []; rings = []; ripples = []; hoops = []; ghosts = [];
       announcer = { queue: [], cur: null, t: 0 };
       shake = 0; endTimer = 0;
       ai = { rising: false };
@@ -315,20 +316,48 @@
     // ---------- effects ----------
     function popup(x, y, text, color, size, o) {
       o = o || {};
-      popups.push({ x: x, y: y, text: text, color: color, size: size || 26, life: 0, max: o.max || 1.5, dy: o.dy || 0, gold: !!o.gold, follow: !!o.follow, rise: o.rise == null ? 45 : o.rise, amin: o.amin || 0 });
+      // stack: older popups of the same kind slide up out of the way (smoothly, via lift) and fade sooner
+      var kind = o.amin ? 'surf' : o.follow ? 'follow' : 'world', live = 0;
+      for (var i = popups.length - 1; i >= 0; i--) {
+        var q = popups[i];
+        if (q.kind !== kind || q.life < 0.05) continue;   // same-frame groups keep their own layout
+        q.liftTo += (size || 26) * 1.3;
+        if (++live >= 4) q.max = Math.min(q.max, q.life + 0.3);
+      }
+      popups.push({ x: x, y: y, text: text, color: color, size: size || 26, life: 0, max: o.max || 1.5, dy: o.dy || 0, gold: !!o.gold, follow: !!o.follow, rise: o.rise == null ? 45 : o.rise, amin: o.amin || 0, kind: kind, lift: 0, liftTo: 0 });
     }
     function announce(text, color) {
       if (state !== 'play') return;
       announcer.queue.push({ text: text, color: color || '#ff4d3a' });
     }
-    function splash(x, power, big) {
-      var n = Math.min(big ? 160 : 90, 8 + power * (big ? 0.12 : 0.05));
+    // Water spray in the classic style: a fan of tiny droplets whose count and height grow with the
+    // impact `mag` (pixels per frame of the old game). Droplets fall at half gravity and vanish back into the sea.
+    var DROP_COLS = ['#c7fdfc', '#fffcfc', '#e7fffd'];
+    function spray(x, mag, o) {
+      o = o || {};
+      mag = Math.abs(mag);
+      var n = Math.min(o.max || 140, Math.round(mag * (o.k || 2)));
       for (var i = 0; i < n; i++) {
-        parts.push({ k: 'drop', x: x + rand(-40, 40) * (big ? 2 : 1), y: -2, vx: rand(-1, 1) * (120 + power * (big ? 0.5 : 0.25)),
-          vy: -rand(0.25, 1) * (150 + power * (big ? 0.75 : 0.45)), life: 0, max: rand(0.6, 1.4), r: rand(2.5, big ? 9 : 6) });
+        var side = o.dir ? (Math.random() < 0.8 ? -o.dir : o.dir) : (Math.random() < 0.5 ? -1 : 1);
+        parts.push({ k: 'drop', x: x - (o.dir || 0) * Math.random() * mag * 0.95 + rand(-12, 12), y: -2,
+          vx: side * (Math.random() + mag / 200) * PXF * (o.wide || 1.6),
+          vy: -(Math.random() * 5 * Math.random() + mag / 6) * PXF * (0.75 + Math.random() * 0.5),
+          life: 0, max: 3, r: rand(2.8, 5.2) * (o.big ? 1.25 : 1), c: DROP_COLS[i % 3] });
       }
-      for (var j = 0; j < n * 0.6; j++) {
-        parts.push({ k: 'bubble', x: x + rand(-60, 60), y: rand(10, 120), vx: rand(-30, 30), vy: -rand(40, 140), life: 0, max: rand(0.8, 2), r: rand(2, 7) });
+      // soft foam puffs that bloom on the surface and fade
+      var nf = Math.min(o.big ? 12 : 5, Math.round(mag / (o.big ? 4 : 7)));
+      for (var j = 0; j < nf; j++) parts.push({ k: 'foam', x: x + rand(-1, 1) * (20 + mag * 3), y: rand(-6, 4), vx: rand(-1, 1) * (40 + mag * 4), vy: -rand(0, 30) - (o.big ? mag * 4 : 0), life: 0, max: rand(0.5, 0.9) + (o.big ? 0.3 : 0), r: rand(14, 26) + mag * (o.big ? 1.2 : 0.6) });
+      if (o.ripple !== false && mag > 2) ripple(x, mag);
+    }
+    function ripple(x, mag) {
+      ripples.push({ x: x, life: 0, max: 1.1 + Math.min(mag, 40) / 40, w: 60 + Math.min(mag, 50) * 9 });
+      if (ripples.length > 24) ripples.shift();
+    }
+    // creeps, couriers and other things falling in: power is in world units per second
+    function splash(x, power, big) { spray(x, power / PXF * (big ? 1.4 : 0.8), { big: big }); }
+    function bubbleBurst(x, y, n, spread) {
+      for (var j = 0; j < n; j++) {
+        parts.push({ k: 'bubble', x: x + rand(-spread, spread), y: Math.max(8, y + rand(-spread, spread) * 0.6), vx: rand(-30, 30), vy: -rand(40, 140), life: 0, max: rand(0.8, 2), r: rand(2, 6) });
       }
     }
     function sparks(x, y, color, n, speed) {
@@ -397,7 +426,8 @@
       p.rollT = 0; p.dir = Math.cos(p.ang) >= 0 ? 1 : -1; p.labelT = 0;
       p.carousel = !!(curInp.left || curInp.right);
       var sp = speedNow();
-      if (sp > 300) { splash(p.x, sp * 0.4, false); if (state === 'play') sfx.splash(false); }
+      p.sq = 0.16; p.sqv = 0;
+      if (sp > 300) { spray(p.x, sp / PXF, { k: 1.2 }); if (state === 'play') sfx.splash(false); }
       if (state !== 'play') return;
       p.sinceJump = 0;
       if (p.betweenJumps) {
@@ -445,7 +475,10 @@
         var keep = 1 - (d * 180 / Math.PI) / 100;
         if (backwards) keep *= 0.5;
         p.cvx = p.vx * keep; p.cvy = p.vy * keep; p.sp = 0;   // you keep drifting, but stop swimming
-        splash(p.x, sp * 0.9 + 400, true);
+        // the worse the entry, the bigger the splash (classic: fall speed x angle off)
+        spray(p.x, Math.max(Math.abs(p.vy) / PXF * (d * 180 / Math.PI) / 100 * 2.5, 8), { big: true, wide: 2 });
+        bubbleBurst(p.x, 40, 28, 70);
+        p.sq = -0.32; p.sqv = 0; p.wobv = (Math.random() < 0.5 ? -1 : 1) * 7;
         if (play) {
           var lostB = game.boost > 0 || game.slideBoost > 0;
           game.boost = 0; game.slideBoost = 0;
@@ -457,7 +490,8 @@
         }
       } else {
         p.sp = sp; p.cvx = p.cvy = 0;
-        splash(p.x, sp * 0.35, false);
+        spray(p.x, Math.max(Math.abs(p.vy) / PXF * (d * 180 / Math.PI) / 100 * 2.5, 3), { k: 1.6 });
+        p.sq = 0.24; p.sqv = 0; p.cav = 0.45;
         if (play) sfx.splash(false);
         if (real && play && p.airTime > NICE_AIR) {
           var gain = (2 + game.chain.list.length / 3) * PXF;
@@ -486,7 +520,7 @@
       p.slide = { tr: tr, s: s, dir: dir, speed: speed, speed0: Math.max(speed, 1), t: 0, side: dir };
       p.inWater = false; p.cvx = p.cvy = 0; p.vy = 0; p.roll = 0;
       p.sinceJump = 0; p.betweenJumps = false; p.lastFlip = '';
-      if (!tr) { p.y = -28; p.airTime = 0; p.maxH = 0; p.flips = 0; p.sights = 0; }
+      if (!tr) { p.y = -28; p.airTime = 0; p.maxH = 0; p.flips = 0; p.sights = 0; spray(p.x, speed / PXF * 0.8, { dir: dir }); p.sq = -0.15; p.sqv = 0; }
       if (state === 'play') {
         addTrick(tr ? 'star' : 'tail');
         if (tr) { sfx.star(); game.starslides++; announce(game.starslides > 1 ? 'STARSLIDE x' + game.starslides : 'STARSLIDE!', '#fff07a'); }
@@ -522,9 +556,11 @@
         p.x += sl.dir * sl.speed * dt;
         p.y = waveY(p.x) - 28;
         heading = sl.dir > 0 ? 0 : Math.PI;
-        if (Math.random() < dt * 50) {
-          parts.push({ k: 'drop', x: p.x - sl.dir * rand(10, 40), y: -4, vx: -sl.dir * rand(50, 250) + sl.dir * sl.speed * 0.2, vy: -rand(100, 380), life: 0, max: rand(0.4, 0.9), r: rand(2, 6) });
-        }
+        // a rooster tail of spray every third frame of the old game, plus a wake
+        sl.sprayT = (sl.sprayT || 0) + dt;
+        if (sl.sprayT >= 3 / 31) { sl.sprayT -= 3 / 31; spray(p.x - sl.dir * 30, sl.speed / PXF, { dir: sl.dir, k: 0.7, ripple: false }); }
+        sl.wakeT = (sl.wakeT || 0) + dt;
+        if (sl.wakeT > 0.16) { sl.wakeT = 0; ripples.push({ x: p.x - sl.dir * 40, life: 0, max: 0.9, w: 70 }); if (ripples.length > 24) ripples.shift(); }
       }
       // stand on your tail, perpendicular to the trail
       var lean = clamp(sl.speed / 4000, 0, 1) * 0.35;
@@ -677,8 +713,32 @@
       // degrees per frame grows with speed, capped; converted to radians per second
       return clamp(speed / PXF / 2 + 2, 0, 10.5) * 31 * Math.PI / 180;
     }
+    // Body animation: tail beat that speeds up with thrust and eases in and out, a bend into turns,
+    // and springy squash/stretch + wobble when hitting the water.
+    function animateBody(dt, inp) {
+      var rot = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+      var swim = p.inWater && !p.slide && inp.up && !inp.down && p.stun <= 0;
+      var amp = p.slide ? 0.55 : swim ? 1 : p.inWater ? 0.35 : 0.22;
+      var freq = p.slide ? 24 : swim ? 12 + Math.min(p.sp, 1800) / 150 : p.inWater ? 4.5 : 3;
+      p.tailAmp += (amp - p.tailAmp) * Math.min(1, dt * 6);
+      p.tailPh += freq * dt;
+      var bendT = p.slide || p.stun > 0 ? 0 : rot * (p.face || 1) * (p.inWater ? 1 : 0.55);
+      p.bend += (bendT - p.bend) * Math.min(1, dt * 7);
+      p.sqv += (-320 * p.sq - 16 * p.sqv) * dt; p.sq += p.sqv * dt;
+      p.wobv += (-260 * p.wob - 9 * p.wobv) * dt; p.wob += p.wobv * dt;
+      if (Math.abs(p.sq) < 0.002 && Math.abs(p.sqv) < 0.01) p.sq = p.sqv = 0;
+      if (p.cav > 0) {
+        // a streak of bubbles dragged down behind a clean entry
+        p.cav -= dt;
+        if (p.inWater && Math.random() < dt * 90) {
+          var bx = Math.cos(p.ang), by = Math.sin(p.ang), back = rand(20, 90);
+          parts.push({ k: 'bubble', x: p.x - bx * back + rand(-10, 10), y: Math.max(6, p.y - by * back + rand(-10, 10)), vx: rand(-25, 25), vy: -rand(60, 160), life: 0, max: rand(0.6, 1.4), r: rand(2, 5) });
+        }
+      }
+    }
     function updatePlayer(dt, inp) {
       curInp = inp;
+      animateBody(dt, inp);
       var upEdge = !!inp.up && !p.prevUp; p.prevUp = !!inp.up;
       if (!inp.left && !inp.right) p.carousel = false;
       if (p.inWater || p.slide) { var fw = Math.cos(p.ang) >= 0 ? 1 : -1; p.face += clamp(fw - p.face, -6 * dt, 6 * dt); }
@@ -718,6 +778,8 @@
             game.boost = 0; game.slideBoost = 0;
             popup(p.x, p.y, 'BONK! Boost lost', '#ffb3a8', 24, { dy: -70, follow: true, max: 1.4 });
             shake = Math.max(shake, 12); sfx.flop();
+            p.sq = -0.3; p.sqv = 0; p.wobv = (Math.random() < 0.5 ? -1 : 1) * 6;
+            for (var du = 0; du < 22; du++) parts.push({ k: 'spark', x: p.x + rand(-50, 50), y: SEABED - rand(0, 20), vx: rand(-160, 160), vy: -rand(30, 150), life: 0, max: rand(0.8, 1.6), r: rand(4, 9), c: 'rgba(214,190,130,0.55)' });
             bankCombo();
           } else if (p.vy > 0) { p.cvy = Math.min(p.cvy, 0); p.ang = wrapAng(p.ang - 0.5 * Math.sign(Math.sin(p.ang)) * dt); }
         }
@@ -811,7 +873,7 @@
         if (Math.abs(c.x - p.x) > 3200 && !c.follow) { spawnCreep(c, p.x + (Math.random() < 0.5 ? -1 : 1) * rand(1600, 2600)); continue; }
         if (c.fly) {
           c.fly.vy += GRAV * dt; c.x += c.fly.vx * dt; c.y += c.fly.vy * dt;
-          if (c.y > 0 && c.fly.vy > 0) { if (c.fly.vy > 300) splash(c.x, c.fly.vy * 0.3, false); c.vx = (c.fly.vx < 0 ? -1 : 1) * rand(40, 110); c.fly = null; }
+          if (c.y > 0 && c.fly.vy > 0) { if (c.fly.vy > 300) splash(c.x, c.fly.vy, false); c.vx = (c.fly.vx < 0 ? -1 : 1) * rand(40, 110); c.fly = null; }
           continue;
         }
         if (c.stun > 0) { c.stun -= dt; c.y += 15 * dt; }
@@ -841,7 +903,7 @@
           var co = courier;
           if (co.fall) {
             co.vy += GRAV * dt; co.y += co.vy * dt; co.spin += 8 * dt;
-            if (co.y > 0) { splash(co.x, 400, false); courier = null; courierT = rand(18, 30); }
+            if (co.y > 0) { splash(co.x, 1100, true); courier = null; courierT = rand(18, 30); }
           } else {
             co.x += co.dir * 300 * dt; co.y += Math.sin(t * 2) * 20 * dt;
             if (Math.abs(co.x - p.x) > 3200) { courier = null; courierT = rand(15, 25); }
@@ -876,8 +938,10 @@
         var q = parts[kq];
         q.life += dt;
         if (q.k === 'drop') {
-          q.vy += GRAV * dt; q.x += q.vx * dt; q.y += q.vy * dt;
-          if (q.y > 0 && q.vy > 0 && q.life > 0.1) q.life = q.max;
+          q.vy += GRAV * 0.5 * dt; q.x += q.vx * dt; q.y += q.vy * dt;
+          if (q.y > 0 && q.vy > 0) q.life = q.max;
+        } else if (q.k === 'foam') {
+          q.x += q.vx * dt; q.y = Math.min(q.y + q.vy * dt, 6); q.vx *= 0.92; q.vy = q.vy * 0.9 + 60 * dt;
         } else if (q.k === 'bubble') {
           q.x += q.vx * dt + Math.sin(q.life * 6 + q.r) * 10 * dt; q.y += q.vy * dt; q.vx *= 0.97;
           if (q.y < 4) q.life = q.max;
@@ -890,8 +954,12 @@
       if (Math.random() < dt * 6) {
         parts.push({ k: 'bubble', x: cam.x + rand(-900, 900), y: SEABED - rand(10, 60), vx: 0, vy: -rand(30, 70), life: 0, max: 12, r: rand(2, 4) });
       }
-      for (var m = popups.length - 1; m >= 0; m--) { popups[m].life += dt; if (popups[m].life > popups[m].max) popups.splice(m, 1); }
+      for (var m = popups.length - 1; m >= 0; m--) {
+        var pm = popups[m]; pm.life += dt; pm.lift += (pm.liftTo - pm.lift) * Math.min(1, dt * 14);
+        if (pm.life > pm.max) popups.splice(m, 1);
+      }
       for (var n = rings.length - 1; n >= 0; n--) { rings[n].life += dt; if (rings[n].life > rings[n].dur) rings.splice(n, 1); }
+      for (var rp = ripples.length - 1; rp >= 0; rp--) { ripples[rp].life += dt; if (ripples[rp].life > ripples[rp].max) ripples.splice(rp, 1); }
       if (announcer.cur) { announcer.t += dt; if (announcer.t > 1.7) announcer.cur = null; }
       if (!announcer.cur && announcer.queue.length) { announcer.cur = announcer.queue.shift(); announcer.t = 0; sfx.announce(); }
       shake = Math.max(0, shake - 40 * dt);
@@ -1225,7 +1293,12 @@
       c.strokeStyle = col; c.lineWidth = 3;
       for (var s = 0; s < 3; s++) { c.beginPath(); c.moveTo(-100 - s * 10, -12 + s * 12); c.lineTo(-140 - s * 16, -12 + s * 12); c.stroke(); }
     }
-    function wag(swim, fast) { return Math.sin(t * (swim ? fast : 5)) * (swim ? 6 : 2.5); }
+    function backOut(x) { var c = 1.9; x -= 1; return 1 + (c + 1) * x * x * x + c * x * x; }  // overshoot ease
+    var heroAnim = null;   // set while drawing the player: { ph, amp, bend }
+    function wag(swim, fast) {
+      if (heroAnim) return Math.sin(heroAnim.ph * fast / 14) * 6 * heroAnim.amp + heroAnim.bend * 7;
+      return Math.sin(t * (swim ? fast : 5)) * (swim ? 6 : 2.5);
+    }
 
     function sheen(c, hh, nose) {
       // glossy highlight along the back
@@ -1609,7 +1682,8 @@
       if (!canvas.width || !p) return;
       var bx = canvas.width / LW, by = canvas.height / LH;
       var s = LH / cam.viewH;
-      var shx = shake ? rand(-shake, shake) : 0, shy = shake ? rand(-shake, shake) : 0;
+      // smooth rumble instead of per-frame jitter
+      var shx = shake ? shake * (Math.sin(t * 61) * 0.6 + Math.sin(t * 37 + 1) * 0.4) : 0, shy = shake ? shake * (Math.cos(t * 53) * 0.6 + Math.sin(t * 29 + 2) * 0.4) : 0;
       var halfW = LW / 2 / s, halfH = LH / 2 / s;
       var left = cam.x - halfW, right = cam.x + halfW, top = cam.y - halfH, bottom = cam.y + halfH;
       function W() { ctx.setTransform(bx * s, 0, 0, by * s, bx * (LW / 2 + shx - cam.x * s), by * (LH / 2 + shy - cam.y * s)); }
@@ -1760,9 +1834,10 @@
       }
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(p.ang);
+      ctx.rotate(p.ang + p.wob);
       var cs = HERO_SCALE;
-      ctx.scale(cs, cs * Math.cos(p.roll || 0) * (p.face || 1)); // corkscrew = roll around the long axis
+      // corkscrew = roll around the long axis; sq = squash & stretch along the body
+      ctx.scale(cs * (1 + p.sq), cs * (1 - p.sq * 0.6) * Math.cos(p.roll || 0) * (p.face || 1));
       if (game && game.haste > 0 && state === 'play') {
         ctx.fillStyle = 'rgba(255,80,60,0.18)';
         ctx.beginPath(); ctx.ellipse(0, 0, 100, 40, 0, 0, TAU); ctx.fill();
@@ -1780,7 +1855,9 @@
         var sw2 = 170, sh2 = sw2 * sprite.height / sprite.width;
         ctx.drawImage(sprite, -sw2 / 2, -sh2 / 2, sw2, sh2);
       } else {
+        heroAnim = { ph: p.tailPh, amp: p.tailAmp, bend: p.bend };
         hero().draw(ctx, p.inWater && p.swimming, state === 'play' && game.sprintT > 0);
+        heroAnim = null;
       }
       ctx.restore();
 
@@ -1789,6 +1866,14 @@
       ctx.beginPath(); ctx.moveTo(left - 50, floor);
       for (var x2 = left - 50; x2 <= right + 50 + step; x2 += step) ctx.lineTo(x2, waveY(x2));
       ctx.lineTo(right + 50 + step, floor); ctx.closePath(); ctx.fill();
+      // ripples spreading out on the surface
+      for (var rq = 0; rq < ripples.length; rq++) {
+        var R = ripples[rq], rf = R.life / R.max, rr2 = R.w * (0.25 + 0.75 * (1 - Math.pow(1 - rf, 2.2)));
+        ctx.globalAlpha = (1 - rf) * 0.7; ctx.strokeStyle = '#f4feff'; ctx.lineWidth = Math.max(1.5, 4 * (1 - rf));
+        ctx.beginPath(); ctx.ellipse(R.x, waveY(R.x) + 3, rr2, rr2 * 0.1, 0, 0, TAU); ctx.stroke();
+        if (rf > 0.15) { var r3 = rr2 * 0.62; ctx.globalAlpha = (1 - rf) * 0.45; ctx.beginPath(); ctx.ellipse(R.x, waveY(R.x) + 3, r3, r3 * 0.1, 0, 0, TAU); ctx.stroke(); }
+      }
+      ctx.globalAlpha = 1;
       // surface highlight
       ctx.strokeStyle = 'rgba(235,250,255,0.75)'; ctx.lineWidth = Math.max(2, 3 / s);
       ctx.beginPath();
@@ -1813,8 +1898,20 @@
       for (var pi = 0; pi < parts.length; pi++) {
         var q = parts[pi];
         if (q.k === 'bubble') continue;
+        if (q.k === 'drop') {
+          // droplets stretch along their motion
+          ctx.globalAlpha = 0.95; ctx.strokeStyle = q.c; ctx.lineWidth = q.r * 2; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - q.vx * 0.022, q.y - q.vy * 0.022); ctx.stroke();
+          continue;
+        }
+        if (q.k === 'foam') {
+          var ff = q.life / q.max;
+          ctx.globalAlpha = 0.55 * (1 - ff) * Math.min(1, q.life / 0.05); ctx.fillStyle = '#f6feff';
+          ctx.beginPath(); ctx.arc(q.x, q.y, q.r * (0.5 + ff * 0.8), 0, TAU); ctx.fill();
+          continue;
+        }
         ctx.globalAlpha = Math.max(0, 1 - q.life / q.max);
-        ctx.fillStyle = q.k === 'drop' ? '#e8f8ff' : q.c;
+        ctx.fillStyle = q.c;
         if (q.k === 'burst') {
           var bf = q.life / q.max, br = q.r * Math.sin(Math.min(1, bf * 1.6) * Math.PI / 2);
           ctx.globalAlpha = bf < 0.5 ? 1 : Math.max(0, 2 - bf * 2);
@@ -1834,12 +1931,11 @@
       for (var pu = 0; pu < popups.length; pu++) {
         var pp = popups[pu];
         var sp = toScreen(pp.follow ? p.x : pp.x, pp.follow ? p.y : pp.y);
-        var a = pp.life < 0.12 ? pp.life / 0.12 : 1;
-        var sc = pp.life < 0.12 ? 1.6 - 0.6 * a : 1;
-        var fade = Math.min(1, (pp.max - pp.life) / 0.45);
+        var sc = pp.life < 0.3 ? 0.35 + 0.65 * backOut(pp.life / 0.3) : 1;
+        var fade = Math.min(1, pp.life / 0.06, (pp.max - pp.life) / 0.45);
         ctx.globalAlpha = Math.max(0, fade);
         var anchor = pp.amin ? clamp(sp[1], pp.amin, LH - 60) : sp[1];
-        var py = clamp(anchor + pp.dy - pp.life * pp.rise, 40, LH - 30);
+        var py = clamp(anchor + pp.dy - pp.lift - pp.life * pp.rise, 40, LH - 30);
         var px = clamp(sp[0], 80, LW - 80);
         ctx.save(); ctx.translate(px, py); ctx.scale(sc, sc);
         if (pp.gold) {
@@ -1854,7 +1950,7 @@
       // live trick label while airborne
       if (!p.inWater && p.label && state === 'play') {
         var lp = toScreen(p.x, p.y);
-        var ls = p.labelT < 0.15 ? 1.4 - p.labelT / 0.15 * 0.4 : 1;
+        var ls = p.labelT < 0.25 ? 0.5 + 0.5 * backOut(p.labelT / 0.25) : 1;
         ctx.save(); ctx.translate(clamp(lp[0], 160, LW - 160), clamp(lp[1] - 90, 110, LH - 40)); ctx.scale(ls, ls);
         hudText(p.label, 0, 0, 26, '#fff6c2', 'center');
         ctx.restore();
@@ -1866,7 +1962,7 @@
       if (state === 'play' || state === 'results') drawHud();
       // announcer
       if (announcer.cur && state === 'play') {
-        var at = announcer.t, asz = at < 0.15 ? 1.8 - at / 0.15 * 0.8 : 1;
+        var at = announcer.t, asz = at < 0.12 ? 2.2 - at / 0.12 * 1.3 : at < 0.32 ? 0.9 + 0.1 * backOut((at - 0.12) / 0.2) : 1 + (at - 0.32) * 0.03;
         ctx.globalAlpha = Math.min(1, (1.7 - at) / 0.4);
         ctx.save(); ctx.translate(LW / 2, 135); ctx.scale(asz, asz);
         hudText(announcer.cur.text, 0, 0, 56, announcer.cur.color, 'center', 'middle');
