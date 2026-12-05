@@ -2,7 +2,7 @@
 // Usage: node build-tsx.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const src = readFileSync(new URL('./slardar-olympics.js', import.meta.url), 'utf8');
+const src = readFileSync(new URL('./slardar-olympics.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const start = src.indexOf('(function () {');
 const tail = '  window.SlardarOlympics = { mount: mount };\n})();';
 const end = src.lastIndexOf(tail);
@@ -28,7 +28,7 @@ const out = `// @ts-nocheck -- the engine below is plain JS generated from slard
 'use client';
 import { useEffect, useRef, type CSSProperties } from 'react';
 
-export type SlardarHeroId = 'slardar' | 'techies' | 'tidehunter' | 'pudge' | 'naga' | 'zephyr';
+export type SlardarHeroId = 'slardar' | 'techies' | 'tidehunter' | 'pudge' | 'naga' | 'ranger';
 
 export interface SlardarOlympicsOptions {
   /** Image facing right, drawn rotated instead of the built-in hero art. */
