@@ -2389,6 +2389,18 @@
       ctx.fillStyle = color;
       ctx.fillText(str, x, y);
     }
+    // like hudText, but shrinks (down to 70%) and then trims with … so the text never runs past maxW
+    function hudTextFit(str, x, y, size, color, align, maxW, base) {
+      var sz = size;
+      ctx.font = '900 ' + sz + 'px ' + FONT;
+      var w = ctx.measureText(str).width;
+      if (w > maxW) { sz = Math.max(Math.floor(size * 0.7), Math.floor(size * maxW / w)); ctx.font = '900 ' + sz + 'px ' + FONT; }
+      if (ctx.measureText(str).width > maxW) {
+        while (str.length > 2 && ctx.measureText(str + '…').width > maxW) str = str.slice(0, -1);
+        str = str.replace(/[\s+·(]+$/, '') + '…';
+      }
+      hudText(str, x, y, sz, color, align, base);
+    }
     function coin(x, y, r) {
       var g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, 1, x, y, r);
       g.addColorStop(0, '#fff3b0'); g.addColorStop(0.6, '#f3b72c'); g.addColorStop(1, '#a66b06');
@@ -2818,7 +2830,7 @@
       var gp = 1 + 0.22 * goldPulse * goldPulse;
       ctx.save(); ctx.translate(48, 43); ctx.scale(gp * (goldPulse > 0 ? Math.abs(Math.cos(goldPulse * 6)) * 0.5 + 0.5 : 1), gp); coin(0, 0, 16); ctx.restore();
       ctx.save(); ctx.translate(74, 55); ctx.scale(gp, gp);
-      hudText(String(Math.round(goldShown)), 0, 0, 34, goldPulse > 0.3 ? '#fff3b0' : '#ffd34d');
+      hudTextFit(String(Math.round(goldShown)), 0, 0, 34, goldPulse > 0.3 ? '#fff3b0' : '#ffd34d', 'left', 176 / gp);
       ctx.restore();
       for (var cfi = 0; cfi < coinFly.length; cfi++) { var cfo = coinFly[cfi]; if (cfo.t >= 0) coin(cfo.x, cfo.y, 11); }
       // this round's challenges
@@ -2830,7 +2842,7 @@
         ctx.strokeStyle = cc.done ? '#9dffb0' : '#cfd8dc'; ctx.lineWidth = 2; ctx.strokeRect(-7, -7, 14, 14);
         if (cc.done) { ctx.strokeStyle = '#9dffb0'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(-1, 4); ctx.lineTo(6, -6); ctx.stroke(); }
         ctx.restore();
-        hudText(cc.def.text, 46, cy + 5, 14, cc.done ? '#9dffb0' : '#ffffff');
+        hudTextFit(cc.def.text, 46, cy + 5, 14, cc.done ? '#9dffb0' : '#ffffff', 'left', 214);
         hudText(cc.done ? '✓' : cc.def.gold + 'g', 308, cy + 5, 13, cc.done ? '#9dffb0' : '#ffd34d', 'right');
       }
       // timer
@@ -3043,9 +3055,8 @@
       else if (newRecord) hudText('NEW HIGH SCORE!', LW / 2, 272, 24, Math.floor(t * 3) % 2 ? '#ff7a2a' : '#ffd34d', 'center');
       else if (heroRecord) hudText('NEW ' + hero().name.toUpperCase() + ' BEST!', LW / 2, 272, 24, Math.floor(t * 3) % 2 ? '#ff7a2a' : hero().color, 'center');
       else hudText('Best: ' + high + '   ·   ' + hero().name + ' best: ' + hbest, LW / 2, 272, 20, '#cfd8dc', 'center');
-      var trick = game.bestTrick.length > 34 ? game.bestTrick.slice(0, 33) + '…' : game.bestTrick;
       var rows = [
-        ['Best combo', game.bestJump ? game.bestJump + ' gold (' + trick + ')' : '—'],
+        ['Best combo', game.bestJump ? game.bestJump + ' gold  (' + game.bestTrick.replace(/ …$/, '') + ')' : '—'],
         ['Most trick kinds', String(game.maxCombo)],
         ['Total flips', String(game.totalFlips)],
         ['Highest air', Math.round(game.maxH / 10) + 'm'],
@@ -3057,14 +3068,14 @@
       ];
       for (var i = 0; i < rows.length; i++) {
         hudText(rows[i][0], LW / 2 - 20, 306 + i * 21, 17, '#cfd8dc', 'right');
-        hudText(rows[i][1], LW / 2 + 10, 306 + i * 21, 17, '#ffffff', 'left');
+        hudTextFit(rows[i][1], LW / 2 + 10, 306 + i * 21, 17, '#ffffff', 'left', 300);
       }
       // challenges
       var done = game.challenges.filter(function (c) { return c.done; }).length;
       hudText('CHALLENGES  ' + done + '/' + game.challenges.length, LW / 2, 512, 18, '#9dffb0', 'center');
       for (var ci = 0; ci < game.challenges.length; ci++) {
         var cc = game.challenges[ci], cy = 538 + ci * 26;
-        hudText((cc.done ? '✓  ' : '✗  ') + cc.def.text, LW / 2 + 60, cy, 17, cc.done ? '#9dffb0' : '#8a9aa6', 'right');
+        hudTextFit((cc.done ? '✓  ' : '✗  ') + cc.def.text, LW / 2 + 60, cy, 17, cc.done ? '#9dffb0' : '#8a9aa6', 'right', 370);
         hudText(cc.done ? '+' + cc.def.gold : cc.def.gold + 'g', LW / 2 + 80, cy, 17, cc.done ? '#ffd34d' : '#6b7a85', 'left');
       }
       rr(ctx, BTN.x, BTN.y, BTN.w, BTN.h, 10);
