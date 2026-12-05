@@ -309,68 +309,53 @@
         heroAnim = null;
       }
     }
-    // 3D roll around the long axis. The body (the band within ROLL_B of the spine) is wrapped round a cylinder,
-    // so its back, stripes and belly sweep over the top and around underneath while it keeps its thickness.
-    // Everything sticking out beyond it (fins, weapons, riders) turns like a flat panel: it swings round,
-    // goes edge-on and passes behind or in front of the body. roll = 0 is exactly the plain art.
-    var ROLL_X0 = -170, ROLL_W = 320, ROLL_R = 58, ROLL_B = 18;
-    var rollArt = null, rollOut = null;
+    // Roll around the long axis, cartoon style: the art itself is never distorted. It squashes toward a thin
+    // edge (never to nothing), a band of light sweeps across it as it turns, the far side is shaded darker,
+    // and swoosh streaks wrap around the body while it spins. roll = 0 is exactly the plain art.
+    var ROLL_X0 = -170, ROLL_W = 320, ROLL_R = 58;
+    var rollArt = null;
     function drawRolled(c, roll, art) {
-      if (!rollArt) { rollArt = document.createElement('canvas'); rollOut = document.createElement('canvas'); }
+      if (!rollArt) rollArt = document.createElement('canvas');
       var m = c.getTransform(), k = Math.min(4, Math.max(0.5, Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)));
-      var W = Math.ceil(ROLL_W * k), H = Math.ceil(ROLL_R * 2 * k), mid = H / 2, B = ROLL_B * k, BS = (ROLL_B - 5) * k;  // sample just inside the outline
-      if (rollArt.width !== W || rollArt.height !== H) { rollArt.width = rollOut.width = W; rollArt.height = rollOut.height = H; }
-      var a = rollArt.getContext('2d'), o = rollOut.getContext('2d');
+      var W = Math.ceil(ROLL_W * k), H = Math.ceil(ROLL_R * 2 * k);
+      if (rollArt.width !== W || rollArt.height !== H) { rollArt.width = W; rollArt.height = H; }
+      var a = rollArt.getContext('2d');
       a.setTransform(1, 0, 0, 1, 0, 0); a.clearRect(0, 0, W, H);
       a.setTransform(k, 0, 0, k, -ROLL_X0 * k, ROLL_R * k);
       art(a);
-      o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, W, H);
-      var cr = Math.cos(roll), sr = Math.sin(roll), hRow = Math.max(1, Math.abs(cr)) + 0.6;
-      // flat parts: a row at height y lands at y*cos(roll); depth -y*sin(roll) says front or back of the body
-      function panels(front) {
-        var dark = 0.35 * (1 - Math.abs(cr));
-        for (var j = 0; j < H; j++) {
-          var y = j + 0.5 - mid;
-          if (Math.abs(y) <= B || (-y * sr > 0) !== front) continue;
-          o.globalAlpha = 1;
-          o.drawImage(rollArt, 0, j, W, 1, 0, mid + y * cr - hRow / 2, W, hRow);
+      var cr = Math.cos(roll), sr = Math.sin(roll), side = Math.abs(sr);
+      // shading, painted only onto the hero's own pixels
+      a.setTransform(1, 0, 0, 1, 0, 0);
+      a.globalCompositeOperation = 'source-atop';
+      var dark = side * 0.3 + (cr < 0 ? 0.12 : 0), b = clamp(0.5 - sr * 0.3, 0.12, 0.88);
+      var g = a.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, 'rgba(0,18,34,' + dark.toFixed(3) + ')');
+      g.addColorStop(b - 0.1, 'rgba(0,18,34,' + (dark * 0.5).toFixed(3) + ')');
+      g.addColorStop(b, 'rgba(255,255,255,' + (side * 0.28).toFixed(3) + ')');
+      g.addColorStop(b + 0.1, 'rgba(0,18,34,' + (dark * 0.5).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(0,18,34,' + dark.toFixed(3) + ')');
+      a.fillStyle = g; a.fillRect(0, 0, W, H);
+      a.globalCompositeOperation = 'source-over';
+      // squash toward the edge, flipping over at the half turn, but never thinner than about a quarter
+      var sy = (cr < 0 ? -1 : 1) * Math.max(Math.abs(cr), 0.26);
+      // swoosh streaks: the half behind the hero first, then the hero, then the half in front
+      function swoosh(front) {
+        if (side < 0.05) return;
+        c.save(); c.strokeStyle = '#ffffff'; c.lineCap = 'round';
+        for (var i = 0; i < 2; i++) {
+          var x0 = -40 + i * 46, ph = roll * 1.0 + i * 2.1;
+          var a0 = front ? 0 : Math.PI;
+          c.globalAlpha = 0.38 * side; c.lineWidth = 2.6;
+          c.beginPath(); c.ellipse(x0, 0, 13, 28, 0, a0 + 0.35 + Math.sin(ph) * 0.2, a0 + Math.PI - 0.35 + Math.sin(ph) * 0.2); c.stroke();
         }
-        if (dark > 0.01) { o.globalCompositeOperation = 'source-atop'; o.globalAlpha = dark; o.fillStyle = '#021220'; o.fillRect(0, 0, W, H); o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1; }
+        c.restore();
       }
-      panels(false);
-      // body: each screen row of the cylinder samples the art row the roll has carried there
-      var body = rollBody || (rollBody = document.createElement('canvas'));
-      if (body.width !== W || body.height !== H) { body.width = W; body.height = H; }
-      var bo = body.getContext('2d');
-      bo.setTransform(1, 0, 0, 1, 0, 0); bo.clearRect(0, 0, W, H);
-      var top = Math.floor(mid - B), bot = Math.ceil(mid + B);
-      for (var r = top; r < bot; r++) {
-        var yy = clamp((r + 0.5 - mid) / B, -1, 1);
-        var src = mid + Math.sin(Math.asin(yy) - roll) * (Math.abs(Math.sin(roll)) > 0.02 ? BS + (B - BS) * Math.abs(Math.cos(roll)) : B);
-        bo.drawImage(rollArt, 0, clamp(Math.floor(src), 0, H - 1), W, 1, 0, r, W, 1);
-      }
-      // a round body has the same outline from any side: clip the rolled texture to the side-on silhouette
-      bo.globalCompositeOperation = 'destination-in';
-      bo.drawImage(rollArt, 0, top, W, bot - top, 0, top, W, bot - top);
-      bo.globalCompositeOperation = 'source-over';
-      // round shading on the body: darker rims, a soft highlight up top, a bit darker while the far side shows
-      bo.globalCompositeOperation = 'source-atop';
-      bo.globalAlpha = Math.min(1, (1 - cr) * 4);
-      var far = Math.max(0, -cr) * 0.16, g = bo.createLinearGradient(0, top, 0, bot);
-      g.addColorStop(0, 'rgba(0,10,25,' + (0.45 + far).toFixed(3) + ')');
-      g.addColorStop(0.25, 'rgba(255,255,255,0.12)');
-      g.addColorStop(0.5, 'rgba(0,0,0,' + far.toFixed(3) + ')');
-      g.addColorStop(0.8, 'rgba(0,10,25,' + (0.1 + far).toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(0,10,25,' + (0.5 + far).toFixed(3) + ')');
-      bo.fillStyle = g; bo.fillRect(0, top, W, bot - top);
-      bo.globalCompositeOperation = 'source-over'; bo.globalAlpha = 1;
-      o.drawImage(body, 0, 0);
-      // front panels go into their own pass so the darkening of back panels doesn't touch them
-      var keep = o; o = bo; bo.clearRect(0, 0, W, H); panels(true); o = keep;
-      o.drawImage(body, 0, 0);
-      c.drawImage(rollOut, ROLL_X0, -ROLL_R, ROLL_W, ROLL_R * 2);
+      swoosh(false);
+      c.save(); c.scale(1, sy);
+      c.drawImage(rollArt, ROLL_X0, -ROLL_R, ROLL_W, ROLL_R * 2);
+      c.restore();
+      swoosh(true);
     }
-    var rollBody = null;
     function addGhost(tint, dy) {
       if (ghosts.length > 40) return;
       var cv = ghostPool.pop() || document.createElement('canvas');
