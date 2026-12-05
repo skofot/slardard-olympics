@@ -28,7 +28,7 @@ const out = `// @ts-nocheck -- the engine below is plain JS generated from slard
 'use client';
 import { useEffect, useRef, type CSSProperties } from 'react';
 
-export type SlardarHeroId = 'slardar' | 'techies' | 'tidehunter' | 'pudge' | 'naga';
+export type SlardarHeroId = 'slardar' | 'techies' | 'tidehunter' | 'pudge' | 'naga' | 'zephyr';
 
 export interface SlardarOlympicsOptions {
   /** Image facing right, drawn rotated instead of the built-in hero art. */

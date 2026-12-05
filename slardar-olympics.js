@@ -9,7 +9,7 @@
  * Options (all optional):
  *   SlardarOlympics.mount(el, {
  *     spriteUrl: 'slardar.png', // image facing RIGHT, drawn rotated instead of the built-in hero art
- *     hero: 'slardar',          // starting hero: slardar | techies | tidehunter | pudge | naga
+ *     hero: 'slardar',          // starting hero: slardar | techies | tidehunter | pudge | naga | zephyr
  *     roundSeconds: 120,        // round length (the last jump still counts until you touch water)
  *     muted: false              // start muted (M toggles in game)
  *   });
@@ -21,6 +21,10 @@
  * Land nose-first after a real jump for a Nice Entry (raises your top speed); a flop loses all boosts.
  * Keep a turn key held from the moment you leave the water until a Nice Entry for a Maelstrom.
  * Shift or Space = hero ability, M = mute, R = restart the round, Esc = release keyboard.
+ * Abilities: Slardar - Guardian Sprint (underwater burst) · Techies - Blast Off (rocket out of the water, or a
+ * second jump in the air) · Tidehunter - Anchor Drop (air: plunge straight down, stun and tow nearby creeps) ·
+ * Pudge - Meat Hook (drags back runes, creeps or the courier) · Naga Siren - Siren Song (slow motion for 3.5s) ·
+ * Zephyr - Gust Dash (air: dash along your nose with gravity off for a moment).
  * On the title screen Left/Right (or A/D) picks the hero.
  */
 (function () {
@@ -86,7 +90,8 @@
     frontUn: { n: 'Front Unwind', v: 750 }, backUn: { n: 'Back Unwind', v: 750 },
     nice: { n: 'Nice Entry', v: 50 }, tail: { n: 'Tailslide', v: 150 }, star: { n: 'Starslide', v: 1500 },
     cork: { n: 'Corkscrew', v: 150 }, reversal: { n: 'Reversal', v: 300 }, wrap: { n: 'Wraparound', v: 600 },
-    ring: { n: 'Ley Ring', v: 250 }, courier: { n: 'Courier Snipe', v: 400 }, carnival: { n: 'Maelstrom', v: 1500 }, pull: { n: 'Creep Pull', v: 150 }, wave: { n: 'CREEP WAVE!', v: 15000 }
+    ring: { n: 'Ley Ring', v: 250 }, courier: { n: 'Courier Snipe', v: 400 }, carnival: { n: 'Maelstrom', v: 1500 }, pull: { n: 'Creep Pull', v: 150 }, wave: { n: 'CREEP WAVE!', v: 15000 },
+    hook: { n: 'Meat Hook', v: 300 }, anchor: { n: 'Anchor Drop', v: 600 }, blast: { n: 'Blast Off', v: 200 }, gust: { n: 'Gust Dash', v: 200 }
   };
   var SPRINT_CD = 8, SPRINT_DUR = 1.3;
   var BUFF_DUR = 10;
@@ -221,6 +226,11 @@
       star: function () { [784, 988, 1175, 1568, 1976].forEach(function (f, i) { tone(f, 0.25, 'triangle', 0.16, 0, i * 0.06); }); noise(0.6, 0.15, 4000, 'highpass'); },
       pop: function () { noise(0.5, 0.3, 1800); tone(900, 0.4, 'triangle', 0.06, 300); },
       bray: function () { tone(520, 0.18, 'sawtooth', 0.08, 380); tone(420, 0.25, 'sawtooth', 0.08, 300, 0.18); },
+      boom: function () { noise(0.9, 0.7, 500); tone(90, 0.6, 'sine', 0.5, 30); tone(180, 0.2, 'square', 0.1, 60); },
+      hook: function () { noise(0.25, 0.25, 3000, 'highpass'); tone(700, 0.2, 'sawtooth', 0.06, 300); },
+      clank: function () { tone(1400, 0.08, 'square', 0.08); tone(900, 0.2, 'triangle', 0.1, 0, 0.04); },
+      song: function () { [523, 659, 784, 659, 880].forEach(function (f, i) { tone(f, 0.5, 'sine', 0.12, 0, i * 0.12); }); },
+      gust: function () { noise(0.6, 0.35, 1800, 'bandpass'); tone(500, 0.4, 'sine', 0.08, 1400); },
       end: function () { [523, 659, 784, 1046].forEach(function (f, i) { tone(f, 0.3, 'triangle', 0.2, 0, i * 0.12); }); }
     };
 
@@ -237,13 +247,13 @@
       return { x: 0, y: 300, vx: 0, vy: 0, sp: 0, cvx: 0, cvy: 0, ang: 0, inWater: true, airTime: 0, spin: 0, lastFlip: '',
         flips: 0, maxH: 0, dir: 1, label: '', labelT: 0, swimming: false, roll: 0, rollT: 0, rolling: false,
         slide: null, stun: 0, face: 1, betweenJumps: false, sinceJump: 0, entryDir: 1, waterTurn: 0, sights: 0, prevUp: false,
-        tailPh: 0, tailAmp: 0, bend: 0, sq: 0, sqv: 0, wob: 0, wobv: 0, cav: 0 };
+        tailPh: 0, tailAmp: 0, bend: 0, sq: 0, sqv: 0, wob: 0, wobv: 0, cav: 0, anchor: false, glide: 0 };
     }
     function newChain() { return { list: [], count: {}, total: 0, mult: 0 }; }
     function resetWorld() {
       p = newPlayer();
       game = { time: ROUND, gold: 0, chain: newChain(), boost: 0, slideBoost: 0, dismount: 0,
-        sprintCD: 0, sprintT: 0, dd: 0, haste: 0, cdMsgT: 0, firstBlood: false,
+        sprintCD: 0, sprintCDmax: SPRINT_CD, sprintT: 0, dd: 0, haste: 0, cdMsgT: 0, firstBlood: false, slow: 0, hook: null,
         bestJump: 0, bestTrick: '', maxCombo: 0, maxH: 0, totalFlips: 0, starslides: 0, longestSlide: 0,
         topSpeed: 0, overtime: false, endDelay: 0, finalH: -1, bestSight: -1, trailUse: {}, ringT: 0, ghostAcc: 0, trailN: 0, trailT: 0 };
       cam = { x: p.x, y: 0, viewH: VIEW_H };
@@ -441,21 +451,115 @@
     function addGold(n) { game.gold += n; }
 
     // ---------- gameplay ----------
-    function sprint() {
+    // ---------- hero abilities (Shift / Space) ----------
+    // where: 'water' | 'air' | 'any'. Each returns nothing; cooldown and messages are handled in useAbility.
+    var ABILITIES = {
+      // Slardar: a burst of speed underwater
+      slardar: { where: 'water', cd: 8, use: function () {
+        game.sprintT = SPRINT_DUR;
+        p.sp += 12.5 * PXF;
+        sparks(p.x, p.y, '#7ff3ff', 24, 300); sfx.sprint();
+      } },
+      // Techies: blow yourself up. Underwater it rockets you up and out; in the air it's a second jump.
+      // Creeps caught in the blast go flying.
+      techies: { where: 'any', cd: 9, use: function () {
+        if (p.inWater) {
+          var f = p.face || 1;
+          p.ang = f > 0 ? -1.25 : -Math.PI + 1.25;
+          p.sp = Math.max(p.sp, VMAX) + 14 * PXF; p.cvx = p.cvy = 0;
+        } else {
+          p.vy = Math.min(p.vy, 0) - 13 * PXF; p.airTime = Math.max(p.airTime, 0);
+        }
+        game.sprintT = 0.6;
+        addTrick('blast');
+        for (var i = 0; i < 60; i++) {
+          var a = rand(0, TAU), v = rand(150, 750);
+          parts.push({ k: 'spark', x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0, max: rand(0.4, 1), r: rand(4, 12), c: i % 3 ? 'hsl(' + Math.floor(rand(15, 45)) + ',100%,' + Math.floor(rand(50, 70)) + '%)' : 'rgba(60,60,60,0.7)' });
+        }
+        rings.push({ x: p.x, r: 0, max: 260, life: 0, dur: 0.45, y: p.y, c: '#ffb347' });
+        shake = Math.max(shake, 18); p.sq = -0.3; p.sqv = 0;
+        if (p.y > -40 && p.y < 60) spray(p.x, 30, { big: true });
+        for (var j = 0; j < creeps.length; j++) {
+          var c = creeps[j];
+          if (!c.fly && Math.hypot(c.x - p.x, c.y - p.y) < 380) { c.follow = false; c.y = Math.min(c.y, 20); c.fly = { vx: (c.x - p.x) * 2 + rand(-100, 100), vy: -rand(700, 1100) }; }
+        }
+        sfx.boom();
+      } },
+      // Tidehunter: drop like an anchor. Nose straight down, a huge splash, every creep nearby stunned and in tow.
+      tidehunter: { where: 'air', cd: 8, use: function () {
+        p.anchor = true; p.vx *= 0.3; p.vy = Math.max(p.vy, 0) + 26 * PXF;
+        p.ang = Math.atan2(p.vy, p.vx); p.roll = 0;
+        sparks(p.x, p.y, '#b9e08a', 18, 250); sfx.sprint();
+        popup(p.x, p.y, 'ANCHOR DROP!', '#b9e08a', 24, { max: 0.9, dy: -80, follow: true });
+      } },
+      // Pudge: throw the hook along your nose. It drags back whatever it catches: runes, creeps, even the courier.
+      pudge: { where: 'any', cd: 6, use: function () {
+        var fx = Math.cos(p.ang), fy = Math.sin(p.ang);
+        game.hook = { x: p.x + fx * 60, y: p.y + fy * 60, vx: fx * 2600 + p.vx * 0.5, vy: fy * 2600 + p.vy * 0.5, d: 0, back: false, tgt: null, kind: '' };
+        sfx.hook();
+      } },
+      // Naga: the siren's song slows the whole world down (but not the clock) — more time to flip
+      naga: { where: 'any', cd: 14, use: function () {
+        game.slow = 3.5; sfx.song();
+        for (var i = 0; i < 10; i++) parts.push({ k: 'note', x: p.x + rand(-60, 60), y: p.y + rand(-40, 20), vx: rand(-40, 40), vy: -rand(40, 110), life: 0, max: rand(1.2, 2), r: rand(14, 20), c: i % 2 ? '#c9a2ff' : '#7ff3ff' });
+      } },
+      // Zephyr: a gust of wind fires you along your nose, gravity off for a moment
+      zephyr: { where: 'air', cd: 6, use: function () {
+        var sp = Math.max(speedNow(), 1100) * 1.15, fx = Math.cos(p.ang), fy = Math.sin(p.ang);
+        p.vx = fx * sp; p.vy = fy * sp; p.glide = 0.45;
+        game.sprintT = 0.5; game.trailN = 8; game.trailT = 0;
+        addTrick('gust');
+        for (var i = 0; i < 26; i++) parts.push({ k: 'wind', x: p.x - fx * rand(0, 120) + rand(-50, 50), y: p.y - fy * rand(0, 120) + rand(-50, 50), vx: -fx * rand(100, 300), vy: -fy * rand(100, 300), life: 0, max: rand(0.35, 0.7), r: rand(30, 70), a: Math.atan2(fy, fx) });
+        sfx.gust();
+      } }
+    };
+    function sprint() {   // the hero's ability key
       if (state !== 'play') return;
-      if (game.sprintCD > 0) {
-        if (game.cdMsgT <= 0) { popup(p.x, p.y, 'Ability on cooldown', '#ff6b5b', 20, { max: 1, dy: -70, follow: true }); sfx.deny(); game.cdMsgT = 0.8; }
-        return;
+      var ab = ABILITIES[hero().id];
+      function deny(msg) {
+        if (game.cdMsgT <= 0) { popup(p.x, p.y, msg, '#ff6b5b', 20, { max: 1, dy: -70, follow: true }); sfx.deny(); game.cdMsgT = 0.8; }
       }
-      if (!p.inWater || p.slide || p.stun > 0) {
-        if (game.cdMsgT <= 0) { popup(p.x, p.y, 'Need water to sprint', '#ff6b5b', 20, { max: 1, dy: -70, follow: true }); sfx.deny(); game.cdMsgT = 0.8; }
-        return;
+      if (game.sprintCD > 0) return deny('Ability on cooldown');
+      if (p.slide || p.stun > 0) return deny('Not now!');
+      if (ab.where === 'water' && !p.inWater) return deny('Needs water');
+      if (ab.where === 'air' && p.inWater) return deny('Use it in the air');
+      if (hero().id === 'pudge' && game.hook) return;
+      game.sprintCD = game.sprintCDmax = ab.cd;
+      ab.use();
+      popup(p.x, p.y, hero().ability + '!', hero().color, 22, { max: 0.9, dy: -80, follow: true });
+    }
+    // Pudge's hook in flight: out along the throw, then reeling back with whatever it caught
+    function updateHook(dt) {
+      var h = game.hook;
+      if (!h) return;
+      if (!h.back) {
+        h.x += h.vx * dt; h.y += h.vy * dt; h.d += Math.hypot(h.vx, h.vy) * dt;
+        var hit = null, kind = '';
+        for (var i = 0; i < runes.length && !hit; i++) if (Math.hypot(runes[i].x - h.x, runes[i].y - h.y) < 80) { hit = runes[i]; kind = 'rune'; }
+        for (var j = 0; j < creeps.length && !hit; j++) if (!creeps[j].fly && Math.hypot(creeps[j].x - h.x, creeps[j].y - h.y) < 80) { hit = creeps[j]; kind = 'creep'; }
+        if (!hit && courier && !courier.fall && Math.hypot(courier.x - h.x, courier.y - h.y) < 95) { hit = courier; kind = 'courier'; }
+        if (hit) {
+          h.tgt = hit; h.kind = kind; h.back = true; sfx.clank();
+          sparks(h.x, h.y, '#ff4040', 14, 250);
+          popup(h.x, h.y, 'HOOKED!', '#ff7f7f', 22, { max: 1, dy: -40 });
+        } else if (h.d > 1300) { h.back = true; }
+      } else {
+        var dx = p.x - h.x, dy = p.y - h.y, dl = Math.hypot(dx, dy) || 1, sp = 2400 + speedNow();
+        h.x += dx / dl * sp * dt; h.y += dy / dl * sp * dt;
+        if (h.tgt) { h.tgt.x = h.x; h.tgt.y = h.y; if (h.kind === 'creep') h.tgt.vx = dx / dl; }
+        if (dl < 70) {
+          if (h.kind === 'creep') {
+            var c = h.tgt; c.follow = true; c.stun = 0;
+            if (!p.inWater) { c.fly = { vx: p.vx * 0.5, vy: p.vy * 0.5 }; }
+            addTrick('hook'); sfx.lasthit(); addGold(25); popup(p.x, p.y, '+25', '#ffd34d', 18, { gold: true, follow: true, dy: -60, max: 1 });
+          } else if (h.kind === 'courier') {
+            courier.fall = true; courier.vy = -300; addTrick('courier'); addTrick('hook');
+            popup(p.x, p.y, 'COURIER HOOKED!', '#ffd34d', 26, { dy: -60, follow: true, max: 1.6 });
+            sparks(p.x, p.y, '#ffd34d', 30, 400); sfx.bray(); sfx.lasthit();
+          } else if (h.kind === 'rune') { addTrick('hook'); }
+          game.hook = null;
+        }
       }
-      game.sprintT = SPRINT_DUR; game.sprintCD = SPRINT_CD;
-      p.sp += 12.5 * PXF;                       // same kick as swimming through a ring
-      sparks(p.x, p.y, '#7ff3ff', 24, 300);
-      popup(p.x, p.y, hero().ability + '!', '#7ff3ff', 22, { max: 0.9, dy: -80, follow: true });
-      sfx.sprint();
     }
     function speedNow() { return Math.hypot(p.vx, p.vy); }
     function capSpeed() { return VMAX * (game.haste > 0 ? 1.3 : 1) + game.boost; }
@@ -495,7 +599,7 @@
       p.vx = Math.cos(p.ang) * p.sp + p.cvx; p.vy = Math.sin(p.ang) * p.sp + p.cvy;
       p.cvx = p.cvy = 0;
       p.inWater = false; p.airTime = 0; p.spin = 0; p.lastFlip = ''; p.flips = 0; p.maxH = 0; p.sights = 0;
-      p.rollT = 0; p.dir = Math.cos(p.ang) >= 0 ? 1 : -1; p.labelT = 0;
+      p.rollT = 0; p.dir = Math.cos(p.ang) >= 0 ? 1 : -1; p.labelT = 0; p.anchor = false; p.glide = 0;
       p.carousel = !!(curInp.left || curInp.right);
       var sp = speedNow();
       p.sq = 0.16; p.sqv = 0;
@@ -572,6 +676,24 @@
           if (p.carousel) addTrick('carnival');
           popup(p.x, 0, 'Nice Entry!  top speed +' + Math.round(gain), '#9dffb0', 22, { dy: -120, max: 1.8, rise: 22, amin: 420 });
           if (p.flips >= 2) crush(p.flips);
+        }
+      }
+      if (p.anchor) {
+        // Anchor Drop lands: a wall of water and every creep nearby stunned and in tow
+        p.anchor = false;
+        spray(p.x, 48, { big: true, wide: 2.6 });
+        bubbleBurst(p.x, 60, 40, 120);
+        rings.push({ x: p.x, r: 0, max: 820, life: 0, dur: 0.9, c: '#b9e08a' });
+        rings.push({ x: p.x, r: 0, max: 480, life: -0.12, dur: 0.8, c: '#ffffff' });
+        shake = Math.max(shake, 22); sfx.crush();
+        if (play) {
+          addTrick('anchor');
+          var got = 0;
+          for (var ci = 0; ci < creeps.length; ci++) {
+            var cc = creeps[ci];
+            if (!cc.fly && Math.abs(cc.x - p.x) < 820 && cc.y < 900) { cc.stun = 2.5; cc.follow = true; got++; }
+          }
+          if (got) popup(p.x, 0, got + ' creep' + (got > 1 ? 's' : '') + ' in tow', '#b9e08a', 20, { dy: -84, max: 1.6, rise: 22, amin: 420 });
         }
       }
       if (play) {
@@ -863,7 +985,8 @@
         if (game.sprintT > 0 && Math.random() < dt * 30) sparks(p.x - fx * 50, p.y - fy * 50, '#7ff3ff', 1, 80);
       } else {
         p.airTime += dt;
-        p.vy += GRAV * dt;
+        if (p.glide > 0) p.glide -= dt; else p.vy += GRAV * dt;
+        if (p.anchor) rot = 0;
         if (inp.down) {
           // Down in the air: corkscrew roll (one every ~0.9s). Also how you grab a star trail.
           p.roll += TAU / (28 / 31) * dt; p.rollT += dt;
@@ -881,6 +1004,7 @@
           while (p.spin >= TAU) { p.spin -= TAU; flipDone(1); }
           while (p.spin <= -TAU) { p.spin += TAU; flipDone(-1); }
         }
+        if (p.anchor) p.ang = Math.atan2(p.vy, p.vx);   // dropping like an anchor: nose follows the fall
         p.ang = wrapAng(p.ang);
         p.x += p.vx * dt; p.y += p.vy * dt;
         p.maxH = Math.max(p.maxH, -p.y);
@@ -1012,6 +1136,10 @@
         if (q.k === 'drop') {
           q.vy += GRAV * 0.5 * dt; q.x += q.vx * dt; q.y += q.vy * dt;
           if (q.y > 0 && q.vy > 0) q.life = q.max;
+        } else if (q.k === 'note') {
+          q.x += (q.vx + Math.sin(q.life * 5 + q.r) * 40) * dt; q.y += q.vy * dt;
+        } else if (q.k === 'wind') {
+          q.x += q.vx * dt; q.y += q.vy * dt;
         } else if (q.k === 'foam') {
           q.x += q.vx * dt; q.y = Math.min(q.y + q.vy * dt, 6); q.vx *= 0.92; q.vy = q.vy * 0.9 + 60 * dt;
         } else if (q.k === 'bubble') {
@@ -1050,15 +1178,19 @@
       if (state === 'play' && !focused) return; // paused, waiting for focus
       var steps = Math.ceil(dt / (1 / 120)), h = dt / steps;
       var inp = state === 'play' ? (game.ending ? {} : keys) : state === 'title' ? aiInput() : {};
+      // Siren Song: the world (and you) run slow, the round clock doesn't
+      var real = dt;
+      if (game.slow > 0) { game.slow = Math.max(0, game.slow - real); dt *= 0.45; h *= 0.45; }
       for (var s = 0; s < steps; s++) updatePlayer(h, inp);
+      updateHook(dt);
       if (state === 'play') {
-        game.time -= dt;
+        game.time -= real;
         game.dismount = Math.max(0, game.dismount - dt);
-        game.sprintCD = Math.max(0, game.sprintCD - dt);
+        game.sprintCD = Math.max(0, game.sprintCD - real);
         game.sprintT = Math.max(0, game.sprintT - dt);
         game.dd = Math.max(0, game.dd - dt);
         game.haste = Math.max(0, game.haste - dt);
-        game.cdMsgT -= dt;
+        game.cdMsgT -= real;
         game.topSpeed = Math.max(game.topSpeed, speedNow());
         // combo is banked after a second underwater without rolling
         if (p.inWater && p.betweenJumps && !p.rolling) {
@@ -1472,6 +1604,35 @@
       c.beginPath(); c.moveTo(24, -19); c.quadraticCurveTo(6, -27 + w, -16, -22); c.moveTo(32, -18); c.quadraticCurveTo(16, -32, -4, -29 + w); c.moveTo(38, -17); c.quadraticCurveTo(26, -28, 12, -30 + w); c.stroke();
       if (sprinting) speedLines(c, 'rgba(127,243,255,0.6)');
     }
+    // Zephyr: an original wind sprite. Cloud-white body, a feather crest and kite-ribbon streamers.
+    function drawZephyr(c, swim, sprinting) {
+      var w = wag(swim, 13);
+      c.lineCap = 'round'; c.lineJoin = 'round';
+      var rib = ['#ffffff', '#7fd3ff', '#ffe28a'];
+      for (var i = 0; i < 3; i++) {
+        c.strokeStyle = rib[i]; c.lineWidth = 4.5 - i;
+        c.beginPath(); c.moveTo(-44, -5 + i * 5);
+        for (var k = 1; k <= 6; k++) c.lineTo(-44 - k * 20, -5 + i * 5 + Math.sin(t * 9 - k * 0.9 + i * 1.3) * (2 + k * 1.5) + w * k * 0.3);
+        c.stroke();
+      }
+      flukes(c, w, '#e2f4ff', '#5d9cc4');
+      dorsal(c, '#f4fbff', 4, 20);
+      sleekBody(c, w, 16, '#b4e0ff', '#e3f5ff', '#ffffff', '#4f8fb8');
+      // swirling wind marks
+      c.strokeStyle = 'rgba(79,143,184,0.55)'; c.lineWidth = 1.6;
+      [[-26, -3], [-6, -6], [-44, 1]].forEach(function (q) { c.beginPath(); c.arc(q[0], q[1], 5, 0, Math.PI * 1.5); c.stroke(); });
+      sheen(c, 16);
+      pectoral(c, w, '#e2f4ff', '#5d9cc4', 16);
+      // golden feather crest
+      c.fillStyle = '#ffe28a'; c.strokeStyle = '#c99a2e'; c.lineWidth = 1.2;
+      c.beginPath(); c.moveTo(42, -13); c.quadraticCurveTo(30, -32, 16, -30); c.quadraticCurveTo(28, -22, 34, -12); c.closePath(); c.fill(); c.stroke();
+      c.beginPath(); c.moveTo(36, -14); c.quadraticCurveTo(26, -26, 18, -24); c.stroke();
+      eye(c, 52, -4, '#ffffff', '#1d4f7a');
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(51, -5.5, 1, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(255,150,170,0.45)'; c.beginPath(); c.ellipse(46, 4, 5, 2.6, 0, 0, TAU); c.fill();
+      c.strokeStyle = '#4f8fb8'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(68, 2); c.quadraticCurveTo(60, 7, 53, 5); c.stroke();
+      if (sprinting) speedLines(c, 'rgba(255,255,255,0.85)');
+    }
     function drawNaga(c, swim, sprinting) {
       var w = wag(swim, 12) * 1.3;
       c.lineCap = 'round'; c.lineJoin = 'round';
@@ -1607,9 +1768,10 @@
     var HEROES = [
       { id: 'slardar', name: 'Slardar', ability: 'Guardian Sprint', ult: 'SLITHEREEN CRUSH!', color: '#36b3a3', tag: 'The Slithereen Guard goes for gold', draw: function (c, a, b) { drawSlardar(c, a, b); } },
       { id: 'techies', name: 'Techies', ability: 'Blast Off', ult: 'PROXIMITY MINES!', color: '#c8a032', tag: 'Squee, Spleen and Spoon go for a swim. On a bomb.', draw: drawTechies },
-      { id: 'tidehunter', name: 'Tidehunter', ability: 'Gush Rush', ult: 'RAVAGE!', color: '#6f9e4a', tag: 'The Leviathan wants that gold', draw: drawTide },
+      { id: 'tidehunter', name: 'Tidehunter', ability: 'Anchor Drop', ult: 'RAVAGE!', color: '#6f9e4a', tag: 'The Leviathan wants that gold', draw: drawTide },
       { id: 'pudge', name: 'Pudge', ability: 'Meat Hook', ult: 'DISMEMBER!', color: '#ff7fb4', tag: 'Fresh meat... on a pool float!', draw: drawPudge },
-      { id: 'naga', name: 'Naga Siren', ability: 'Rip Tide', ult: 'SONG OF THE SIREN!', color: '#2f9a84', tag: 'The Slithereen royal guard dives in', draw: drawNaga }
+      { id: 'naga', name: 'Naga Siren', ability: 'Siren Song', ult: 'SONG OF THE SIREN!', color: '#2f9a84', tag: 'The Slithereen royal guard dives in', draw: drawNaga },
+      { id: 'zephyr', name: 'Zephyr', ability: 'Gust Dash', ult: 'CYCLONE!', color: '#9fd6ff', tag: 'A gust of wind that learned to swim', draw: drawZephyr }
     ];
     var heroIdx = 0;
     (function () {
@@ -1928,6 +2090,19 @@
       else drawPlayerArt(ctx);
       ctx.restore();
 
+      // Pudge's hook and chain
+      if (game.hook) {
+        var hk = game.hook, hdx = hk.x - p.x, hdy = hk.y - p.y, hd = Math.hypot(hdx, hdy) || 1, ha = Math.atan2(hdy, hdx);
+        ctx.strokeStyle = '#5b5b62'; ctx.lineWidth = 5;
+        for (var li = 18; li < hd; li += 18) {
+          ctx.beginPath(); ctx.ellipse(p.x + hdx / hd * li, p.y + hdy / hd * li, 7, 3.5, ha + (li / 18 % 2 ? Math.PI / 2 : 0) * 0.6, 0, TAU); ctx.stroke();
+        }
+        ctx.save(); ctx.translate(hk.x, hk.y); ctx.rotate(ha);
+        ctx.strokeStyle = '#c9ccd2'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(14, 0); ctx.arc(14, 14, 14, -Math.PI / 2, Math.PI * 0.65); ctx.stroke();
+        ctx.fillStyle = '#c9ccd2'; ctx.beginPath(); ctx.moveTo(2, 24); ctx.lineTo(-6, 14); ctx.lineTo(8, 16); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
       // underwater tint over everything below the surface
       ctx.fillStyle = 'rgba(20,90,150,0.18)';
       ctx.beginPath(); ctx.moveTo(left - 50, floor);
@@ -1952,13 +2127,14 @@
         var rg = rings[ri2];
         if (rg.life < 0) continue;
         var f = rg.life / rg.dur, rad = rg.max * (1 - Math.pow(1 - f, 3));
+        var ry0 = rg.y || 0, flat = rg.y == null ? 0.22 : 1;   // rings on the water lie flat; blasts in the air are round
         ctx.globalAlpha = 1 - f;
-        ctx.strokeStyle = '#7ff3ff'; ctx.lineWidth = 18 * (1 - f) + 2;
-        ctx.beginPath(); ctx.ellipse(rg.x, 0, rad, rad * 0.22, 0, 0, TAU); ctx.stroke();
+        ctx.strokeStyle = rg.c || '#7ff3ff'; ctx.lineWidth = 18 * (1 - f) + 2;
+        ctx.beginPath(); ctx.ellipse(rg.x, ry0, rad, rad * flat, 0, 0, TAU); ctx.stroke();
         ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5 * (1 - f) + 1;
-        ctx.beginPath(); ctx.ellipse(rg.x, 0, rad * 0.92, rad * 0.2, 0, 0, TAU); ctx.stroke();
-        ctx.fillStyle = 'rgba(127,243,255,0.12)';
-        ctx.beginPath(); ctx.ellipse(rg.x, 0, rad, rad * 0.22, 0, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(rg.x, ry0, rad * 0.92, rad * 0.92 * flat * (flat < 1 ? 0.2 / 0.22 : 1), 0, 0, TAU); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.beginPath(); ctx.ellipse(rg.x, ry0, rad, rad * flat, 0, 0, TAU); ctx.fill();
       }
       ctx.globalAlpha = 1;
       // drops & sparks
@@ -1969,6 +2145,25 @@
           // droplets stretch along their motion
           ctx.globalAlpha = 0.95; ctx.strokeStyle = q.c; ctx.lineWidth = q.r * 2; ctx.lineCap = 'round';
           ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - q.vx * 0.022, q.y - q.vy * 0.022); ctx.stroke();
+          continue;
+        }
+        if (q.k === 'note') {
+          // a little eighth note
+          var nf = q.life / q.max;
+          ctx.globalAlpha = Math.min(1, q.life / 0.15) * (1 - nf); ctx.fillStyle = q.c; ctx.strokeStyle = q.c; ctx.lineWidth = 3;
+          ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(Math.sin(q.life * 4) * 0.25);
+          ctx.beginPath(); ctx.ellipse(0, 0, q.r * 0.42, q.r * 0.3, -0.4, 0, TAU); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(q.r * 0.36, -q.r * 0.1); ctx.lineTo(q.r * 0.36, -q.r * 1.3); ctx.quadraticCurveTo(q.r * 0.9, -q.r * 1.1, q.r * 0.8, -q.r * 0.6); ctx.stroke();
+          ctx.restore();
+          continue;
+        }
+        if (q.k === 'wind') {
+          // a curling streak of wind
+          var wf = q.life / q.max;
+          ctx.globalAlpha = 0.7 * (1 - wf); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+          ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(q.a);
+          ctx.beginPath(); ctx.moveTo(-q.r, 0); ctx.quadraticCurveTo(0, -8, q.r * 0.6, 0); ctx.arc(q.r * 0.6, -7, 7, Math.PI / 2, -Math.PI * 0.8, true); ctx.stroke();
+          ctx.restore();
           continue;
         }
         if (q.k === 'foam') {
@@ -1994,6 +2189,13 @@
 
       // ---------- screen space ----------
       S();
+      // Siren Song: a soft violet haze while the world is slowed
+      if (state === 'play' && game.slow > 0) {
+        var sa = Math.min(1, game.slow / 0.4, (3.5 - game.slow) / 0.3);
+        var vg = ctx.createRadialGradient(LW / 2, LH / 2, LH * 0.25, LW / 2, LH / 2, LW * 0.65);
+        vg.addColorStop(0, 'rgba(150,100,255,0)'); vg.addColorStop(1, 'rgba(120,70,220,' + (0.35 * sa).toFixed(3) + ')');
+        ctx.fillStyle = vg; ctx.fillRect(0, 0, LW, LH);
+      }
       // popups (Dota-style floating numbers)
       for (var pu = 0; pu < popups.length; pu++) {
         var pp = popups[pu];
@@ -2041,6 +2243,43 @@
       else if (!focused) drawPaused();
     }
 
+    function abilityIcon(id, ax, ay, as) {
+      var cx = ax + as / 2, cy = ay + as / 2;
+      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (id === 'techies') {
+        ctx.fillStyle = '#2b2b30'; ctx.beginPath(); ctx.arc(cx - 4, cy + 6, 18, 0, TAU); ctx.fill();
+        ctx.strokeStyle = '#c8a032'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx - 4, cy + 6, 18, 0, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx + 8, cy - 8); ctx.quadraticCurveTo(cx + 16, cy - 18, cx + 22, cy - 20); ctx.stroke();
+        ctx.fillStyle = '#ffb347'; ctx.beginPath(); ctx.arc(cx + 23, cy - 21, 5 + Math.sin(t * 20) * 1.5, 0, TAU); ctx.fill();
+      } else if (id === 'tidehunter') {
+        ctx.strokeStyle = '#b9e08a'; ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(cx, cy - 24); ctx.lineTo(cx, cy + 20); ctx.moveTo(cx - 12, cy - 12); ctx.lineTo(cx + 12, cy - 12); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy + 2, 20, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy - 28, 5, 0, TAU); ctx.stroke();
+      } else if (id === 'pudge') {
+        ctx.strokeStyle = '#c9ccd2'; ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(cx - 4, cy - 26); ctx.lineTo(cx - 4, cy + 2); ctx.arc(cx + 8, cy + 2, 12, Math.PI, Math.PI * 0.1, true); ctx.stroke();
+        ctx.fillStyle = '#c9ccd2'; ctx.beginPath(); ctx.moveTo(cx + 20, cy - 10); ctx.lineTo(cx + 14, cy + 2); ctx.lineTo(cx + 26, cy + 2); ctx.closePath(); ctx.fill();
+      } else if (id === 'naga') {
+        ctx.fillStyle = '#c9a2ff'; ctx.strokeStyle = '#c9a2ff'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.ellipse(cx - 10, cy + 14, 9, 6.5, -0.4, 0, TAU); ctx.ellipse(cx + 14, cy + 8, 9, 6.5, -0.4, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(cx - 2, cy + 12); ctx.lineTo(cx - 2, cy - 20); ctx.lineTo(cx + 22, cy - 26); ctx.lineTo(cx + 22, cy + 6); ctx.stroke();
+      } else if (id === 'zephyr') {
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5;
+        for (var i = 0; i < 3; i++) {
+          var yy = cy - 16 + i * 16, x0 = cx - 24 + i * 4;
+          ctx.beginPath(); ctx.moveTo(x0, yy); ctx.quadraticCurveTo(cx + 6, yy - 6, cx + 16 - i * 4, yy); ctx.arc(cx + 16 - i * 4, yy - 6, 6, Math.PI / 2, -Math.PI * 0.8, true); ctx.stroke();
+        }
+      } else {
+        ctx.strokeStyle = '#7ff3ff'; ctx.lineWidth = 6;
+        for (var ch = 0; ch < 3; ch++) {
+          var chx = ax + 22 + ch * 16;
+          ctx.globalAlpha = 0.5 + ch * 0.25;
+          ctx.beginPath(); ctx.moveTo(chx, ay + 22); ctx.lineTo(chx + 14, ay + 38); ctx.lineTo(chx, ay + 54); ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
     function drawHud() {
       // gold
       panel(16, 14, 250, 58);
@@ -2082,14 +2321,8 @@
       var ig = ctx.createLinearGradient(ax, ay, ax + as, ay + as);
       ig.addColorStop(0, '#13475a'); ig.addColorStop(1, '#0a1e2c');
       ctx.fillStyle = ig; ctx.fillRect(ax, ay, as, as);
-      ctx.strokeStyle = '#7ff3ff'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      for (var ch = 0; ch < 3; ch++) {
-        var cx = ax + 22 + ch * 16;
-        ctx.globalAlpha = 0.5 + ch * 0.25;
-        ctx.beginPath(); ctx.moveTo(cx, ay + 22); ctx.lineTo(cx + 14, ay + 38); ctx.lineTo(cx, ay + 54); ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-      sweep(ax, ay, as, as, game.sprintCD / SPRINT_CD);
+      abilityIcon(hero().id, ax, ay, as);
+      sweep(ax, ay, as, as, game.sprintCD / (game.sprintCDmax || SPRINT_CD));
       if (game.sprintCD > 0) hudText(Math.ceil(game.sprintCD) + '', ax + as / 2, ay + as / 2 + 2, 30, '#ffffff', 'center', 'middle');
       hudText('SHIFT / SPACE', ax + as / 2, ay - 10, 12, '#cfd8dc', 'center');
       hudText(hero().ability, ax + as + 14, LH - 32, 16, '#cfe9ff');
