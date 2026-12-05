@@ -65,6 +65,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
     var FRICTION = 0.2 * PXF2;        // water drag on speed
     var POWER = 1.4 * PXF2;           // swim thrust
     var VMAX = 13 * PXF;              // base swim speed cap (~766); Nice Entries raise it (game.boost)
+    var PERFECT_ANG = 8 * Math.PI / 180;  // a clean rip entry: almost no splash, extra boost
     var NICE_AIR = 40 / 31;           // seconds of air needed before an entry can be Nice
     var NICE_ANG = 28 * Math.PI / 180;// nose must be within this of your direction of travel
     var SURF_FRICTION = 0.2 * PXF2, STAR_FRICTION = 0.075 * PXF2;
@@ -113,7 +114,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
     var TRICKS = {
       front: { n: 'Front Flip', v: 500 }, back: { n: 'Back Flip', v: 500 },
       frontUn: { n: 'Front Unwind', v: 750 }, backUn: { n: 'Back Unwind', v: 750 },
-      nice: { n: 'Nice Entry', v: 50 }, tail: { n: 'Tailslide', v: 150 }, star: { n: 'Starslide', v: 1500 },
+      nice: { n: 'Nice Entry', v: 50 }, perfect: { n: 'Perfect Entry', v: 400 }, tail: { n: 'Tailslide', v: 150 }, star: { n: 'Starslide', v: 1500 },
       cork: { n: 'Corkscrew', v: 150 }, reversal: { n: 'Reversal', v: 300 }, wrap: { n: 'Wraparound', v: 600 },
       ring: { n: 'Ley Ring', v: 250 }, courier: { n: 'Courier Snipe', v: 400 }, carnival: { n: 'Maelstrom', v: 1500 }, pull: { n: 'Creep Pull', v: 150 }, wave: { n: 'CREEP WAVE!', v: 15000 },
       hook: { n: 'Meat Hook', v: 300 }, anchor: { n: 'Anchor Drop', v: 600 }, blast: { n: 'Blast Off', v: 200 }, gust: { n: 'Gust Dash', v: 200 }
@@ -197,7 +198,8 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       }
 
       // ---------- audio ----------
-      var actx = null, master = null, noiseBuf = null, muted = !!options.muted;
+      var actx = null, master = null, sfxBus = null, musicBus = null, muffle = null, noiseBuf = null, muted = !!options.muted;
+      var musicOn = true; try { musicOn = window.localStorage.getItem(HS_KEY + '.music') !== 'off'; } catch (e) { /* ignore */ }
       function audio() {
         if (!actx) {
           try {
@@ -207,6 +209,11 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
             master = actx.createGain();
             master.gain.value = muted ? 0 : 0.3;
             master.connect(actx.destination);
+            // everything goes through one lowpass, so the whole mix gets muffled underwater
+            muffle = actx.createBiquadFilter(); muffle.type = 'lowpass'; muffle.frequency.value = 18000; muffle.Q.value = 0.7;
+            muffle.connect(master);
+            sfxBus = actx.createGain(); sfxBus.gain.value = 1; sfxBus.connect(muffle);
+            musicBus = actx.createGain(); musicBus.gain.value = musicOn ? 0.5 : 0; musicBus.connect(muffle);
             noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
             var d = noiseBuf.getChannelData(0);
             for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -225,7 +232,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         g.gain.setValueAtTime(0.0001, t0);
         g.gain.exponentialRampToValueAtTime(vol || 0.3, t0 + 0.01);
         g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-        o.connect(g); g.connect(master);
+        o.connect(g); g.connect(sfxBus);
         o.start(t0); o.stop(t0 + dur + 0.05);
       }
       function noise(dur, vol, freq, ftype, delay) {
@@ -236,11 +243,72 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         var g = actx.createGain();
         g.gain.setValueAtTime(vol || 0.3, t0);
         g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-        s.connect(f); f.connect(g); g.connect(master);
+        s.connect(f); f.connect(g); g.connect(sfxBus);
         s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.05);
+      }
+      // ---------- music: an original, procedurally sequenced island groove ----------
+      // 4-bar progressions at 104 bpm in sixteenth steps: bass, marimba arpeggio, a light hat, and a melody that
+      // comes and goes. Up in space the drums and bass drop out and it turns into a slow, airy pad.
+      var MUS_BPM = 104, MUS_STEP = 60 / MUS_BPM / 4;
+      var CHORDS = [[48, 52, 55], [45, 48, 52], [41, 45, 48], [43, 47, 50],     // C  Am F  G
+                    [41, 45, 48], [43, 47, 50], [40, 43, 47], [45, 48, 52]];    // F  G  Em Am
+      // melody in scale steps above C5 (null = rest), one entry per eighth note, 8 bars
+      var SCALE = [0, 2, 4, 7, 9, 12, 14, 16];
+      var MELODY = [0, null, 2, 3, null, 2, 1, null, 4, null, 3, 2, 3, null, null, null,
+                    3, null, 4, 5, null, 4, 3, null, 2, null, 1, 2, 0, null, null, null,
+                    5, null, 4, 3, null, 4, 5, null, 6, null, 5, 4, 3, null, 2, null,
+                    2, null, 3, 4, null, 3, 2, 1, 0, null, null, 1, 0, null, null, null];
+      var musT = 0, musStep = 0, musSpace = 0, musMel = 1;
+      function midi(n) { return 440 * Math.pow(2, (n - 69) / 12); }
+      function mnote(n, at, dur, type, vol, dest) {
+        var o = actx.createOscillator(), g = actx.createGain();
+        o.type = type; o.frequency.setValueAtTime(midi(n), at);
+        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+        o.connect(g); g.connect(dest || musicBus); o.start(at); o.stop(at + dur + 0.05);
+      }
+      function mhat(at, vol) {
+        var s = actx.createBufferSource(); s.buffer = noiseBuf;
+        var f = actx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 7000;
+        var g = actx.createGain(); g.gain.setValueAtTime(vol, at); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
+        s.connect(f); f.connect(g); g.connect(musicBus); s.start(at, Math.random() * 0.5); s.stop(at + 0.08);
+      }
+      function musicTick() {
+        if (!actx || muted || !musicOn || actx.state !== 'running') return;
+        var playing = running && (state !== 'play' || (focused && !paused));
+        var now = actx.currentTime;
+        if (!playing) { musT = 0; return; }
+        if (musT < now) musT = now + 0.06;                          // (re)start cleanly after a pause
+        var spaceT = clamp((-p.y - 4000) / 3000, 0, 1);
+        musSpace += (spaceT - musSpace) * 0.05;
+        while (musT < now + 0.18) {
+          var st = musStep % 16, bar = Math.floor(musStep / 16), ch = CHORDS[bar % 8], at = musT;
+          var drums = 1 - musSpace;
+          if (drums > 0.05) {
+            // bass: root on 1 and 3, a fifth pickup before the bar line
+            if (st === 0 || st === 8) mnote(ch[0] - 12, at, 0.42, 'triangle', 0.32 * drums);
+            if (st === 14) mnote(ch[2] - 12, at, 0.18, 'triangle', 0.2 * drums);
+            if (st % 4 === 2) mhat(at, 0.05 * drums);
+            if (st === 4 || st === 12) mhat(at, 0.035 * drums);
+          }
+          // marimba arpeggio: up and down the chord, softer on off-beats
+          var arp = [0, 1, 2, 1, 2, 3, 2, 1][st % 8], an = arp === 3 ? ch[0] + 12 : ch[arp];
+          if (st % 2 === 0) mnote(an + 12, at, musSpace > 0.5 ? 0.9 : 0.25, 'sine', (st % 4 === 0 ? 0.11 : 0.07) * (1 - musSpace * 0.4));
+          // pad in space: long soft chord at the start of each bar
+          if (musSpace > 0.1 && st === 0) for (var pi = 0; pi < 3; pi++) mnote(ch[pi] + 12, at, MUS_STEP * 16, 'triangle', 0.035 * musSpace);
+          // melody: plays on alternate 8-bar passes, on eighth notes
+          if (musMel && st % 2 === 0 && musSpace < 0.6) {
+            var mi = ((bar % 8) * 8 + st / 2), mv = MELODY[mi];
+            if (mv != null) mnote(72 + SCALE[mv], at, MUS_STEP * 3.2, 'square', 0.028);
+          }
+          musStep++; musT += MUS_STEP;
+          if (musStep % 128 === 0) musMel = 1 - musMel;
+        }
       }
       var sfx = {
         flip: function (n) { tone(520 * Math.pow(1.19, Math.min(n, 10)), 0.12, 'triangle', 0.22); },
+        perfect: function () { [1047, 1319, 1568, 2093].forEach(function (f, i) { tone(f, 0.22, 'triangle', 0.14, 0, i * 0.04); }); noise(0.25, 0.12, 5000, 'highpass'); },
+        tick: function (i) { tone(1500 + (i % 6) * 90, 0.05, 'square', 0.035); },
         coin: function () { tone(988, 0.08, 'square', 0.08); tone(1319, 0.25, 'square', 0.08, 0, 0.07); },
         splash: function (big) { noise(big ? 0.7 : 0.35, big ? 0.5 : 0.25, big ? 700 : 1500); },
         flop: function () { noise(0.6, 0.6, 450); tone(110, 0.3, 'sine', 0.4, 50); },
@@ -272,7 +340,9 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       var t = 0;
       var high = loadHigh(), newRecord = false, heroRecord = false;
       var hoops = [];
-      var p, game, cam, runes, creeps, parts, popups, rings, ripples, announcer, shake, endTimer, ai;
+      var p, game, cam, runes, creeps, parts, popups, rings, ripples, announcer, shake, endTimer, ai, schools, gulls;
+      // juice: hit-stop freeze, screen flash, rolling gold counter, coins flying to the HUD
+      var hitstop = 0, flashA = 0, flashC = '#ffffff', goldShown = 0, goldPulse = 0, comboPulse = 0, comboSeen = 0, coinFly = [], lastPS = [640, 360], speedFx = 0;
 
       function newPlayer() {
         return { x: 0, y: 300, vx: 0, vy: 0, sp: 0, cvx: 0, cvy: 0, ang: 0, inWater: true, airTime: 0, spin: 0, lastFlip: '',
@@ -283,14 +353,17 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       function newChain() { return { list: [], count: {}, total: 0, mult: 0 }; }
       function resetWorld() {
         p = newPlayer();
-        game = { time: ROUND, gold: 0, chain: newChain(), boost: 0, slideBoost: 0, dismount: 0,
+        game = { time: ROUND, jumps: 0, elapsed: 0, modeBest: false, medal: -1, gold: 0, chain: newChain(), boost: 0, slideBoost: 0, dismount: 0,
           sprintCD: 0, sprintCDmax: SPRINT_CD, sprintT: 0, tricksDone: {}, niceStreak: 0, runesGot: 0, maxPull: 0, abilityUses: 0, rings: 0, challenges: pickChallenges(), dd: 0, haste: 0, cdMsgT: 0, firstBlood: false, slow: 0, hook: null,
           bestJump: 0, bestTrick: '', maxCombo: 0, maxH: 0, totalFlips: 0, starslides: 0, longestSlide: 0,
           topSpeed: 0, overtime: false, endDelay: 0, finalH: -1, bestSight: -1, trailUse: {}, ringT: 0, ghostAcc: 0, trailN: 0, trailT: 0 };
         cam = { x: p.x, y: 0, viewH: VIEW_H };
         runes = []; creeps = []; parts = []; popups = []; rings = []; ripples = []; hoops = []; ghosts = [];
+        schools = []; for (var sci = 0; sci < 7; sci++) { var sc0 = {}; spawnSchool(sc0, p.x + rand(-2600, 2600)); schools.push(sc0); }
+        gulls = []; for (var gli = 0; gli < 4; gli++) { var g0 = {}; spawnGull(g0, p.x + rand(-2000, 2000)); gulls.push(g0); }
         announcer = { queue: [], cur: null, t: 0 };
         shake = 0; endTimer = 0;
+        hitstop = 0; flashA = 0; goldShown = 0; goldPulse = 0; comboPulse = 0; comboSeen = 0; coinFly = []; speedFx = 0;
         ai = { rising: false };
         for (var i = 0; i < 9; i++) { var r = {}; spawnRune(r, p.x + rand(-2500, 2500), 0); runes.push(r); }
         for (var j = 0; j < 14; j++) { var c = {}; spawnCreep(c, p.x + rand(-2400, 2400)); creeps.push(c); }
@@ -392,6 +465,59 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
         ghosts.push({ cv: cv, x: p.x, y: p.y + dy, ang: p.ang, sy: Math.cos(p.roll || 0) * (p.face || 1), life: 0 });
       }
+      // ambient life: little fish schools that scatter when you burst through them, gulls gliding above the waves
+      var FISH_COLS = ['#ffd34d', '#ff8a5c', '#9dffe0', '#c9a2ff', '#ffffff'];
+      function spawnSchool(sc, x) {
+        sc.x = x; sc.y = rand(180, SEABED - 220); sc.dir = Math.random() < 0.5 ? -1 : 1; sc.n = 5 + Math.floor(rand(0, 7));
+        sc.spd = rand(60, 130); sc.scare = 0; sc.fx = 0; sc.fy = 0; sc.seed = rand(0, 1000); sc.col = FISH_COLS[Math.floor(rand(0, FISH_COLS.length))];
+      }
+      function spawnGull(gl, x) { gl.x = x; gl.y = -rand(320, 1100); gl.dir = Math.random() < 0.5 ? -1 : 1; gl.ph = rand(0, TAU); gl.spd = rand(90, 170); }
+      function updateLife(dt) {
+        for (var i = 0; i < schools.length; i++) {
+          var sc = schools[i];
+          if (Math.abs(sc.x - p.x) > 3600) { spawnSchool(sc, p.x + (p.vx >= 0 ? 1 : -1) * rand(1800, 3200)); continue; }
+          var dx = sc.x - p.x, dy = sc.y - p.y, d = Math.hypot(dx, dy);
+          if (p.inWater && d < 260 && speedNow() > 300 && sc.scare <= 0) { sc.scare = 1.4; sc.fx = dx / (d || 1); sc.fy = dy / (d || 1); sc.dir = sc.fx >= 0 ? 1 : -1; }
+          var boost = sc.scare > 0 ? 3.2 : 1;
+          sc.scare = Math.max(0, sc.scare - dt);
+          sc.x += (sc.dir * sc.spd * boost + sc.fx * sc.scare * 260) * dt;
+          sc.y = clamp(sc.y + (Math.sin(t * 0.7 + sc.seed) * 20 + sc.fy * sc.scare * 260) * dt, 120, SEABED - 160);
+        }
+        for (var j = 0; j < gulls.length; j++) {
+          var gl = gulls[j];
+          if (Math.abs(gl.x - p.x) > 3000) { spawnGull(gl, p.x + (Math.random() < 0.5 ? -1 : 1) * rand(1500, 2600)); continue; }
+          gl.x += gl.dir * gl.spd * dt; gl.y += Math.sin(t * 0.8 + gl.ph) * 15 * dt;
+        }
+      }
+      function drawLife(c, left, right, top, bottom) {
+        for (var i = 0; i < schools.length; i++) {
+          var sc = schools[i];
+          if (sc.x < left - 200 || sc.x > right + 200 || sc.y < top - 200 || sc.y > bottom + 200) continue;
+          var wig = sc.scare > 0 ? 26 : 9;
+          for (var k = 0; k < sc.n; k++) {
+            var ox = (hash(sc.seed + k * 3.7) - 0.5) * 140 + Math.sin(t * 1.3 + k) * 6 * (sc.scare > 0 ? 3 : 1);
+            var oy = (hash(sc.seed + k * 9.1) - 0.5) * 70 + Math.cos(t * 1.1 + k * 2) * 5;
+            var fx = sc.x + ox, fy = sc.y + oy, tail = Math.sin(t * wig + k) * 3;
+            c.save(); c.translate(fx, fy); c.scale(sc.dir, 1);
+            c.fillStyle = sc.col; c.globalAlpha = 0.85;
+            c.beginPath(); c.ellipse(0, 0, 11, 5, 0, 0, TAU); c.fill();
+            c.beginPath(); c.moveTo(-9, 0); c.lineTo(-17, -5 + tail); c.lineTo(-17, 5 + tail); c.closePath(); c.fill();
+            c.fillStyle = '#0a1e2c'; c.beginPath(); c.arc(6, -1, 1.3, 0, TAU); c.fill();
+            c.restore();
+          }
+        }
+        c.globalAlpha = 1;
+        c.strokeStyle = '#f6fbff'; c.lineCap = 'round'; c.lineJoin = 'round';
+        for (var j = 0; j < gulls.length; j++) {
+          var gl = gulls[j];
+          if (gl.x < left - 100 || gl.x > right + 100 || gl.y < top - 100 || gl.y > bottom + 100) continue;
+          var f = Math.sin(t * 7 + gl.ph) * 9;
+          c.lineWidth = 4.5; c.strokeStyle = '#33414d';
+          c.beginPath(); c.moveTo(gl.x - 26, gl.y - 4 + f); c.quadraticCurveTo(gl.x - 12, gl.y - 12 - f * 0.3, gl.x, gl.y); c.quadraticCurveTo(gl.x + 12, gl.y - 12 - f * 0.3, gl.x + 26, gl.y - 4 + f); c.stroke();
+          c.lineWidth = 2.6; c.strokeStyle = '#ffffff';
+          c.beginPath(); c.moveTo(gl.x - 24, gl.y - 4 + f); c.quadraticCurveTo(gl.x - 12, gl.y - 12 - f * 0.3, gl.x, gl.y); c.quadraticCurveTo(gl.x + 12, gl.y - 12 - f * 0.3, gl.x + 24, gl.y - 4 + f); c.stroke();
+        }
+      }
       function spawnCreep(c, x) {
         c.x = x; c.y = rand(180, SEABED - 90); c.vx = rand(40, 110) * (Math.random() < 0.5 ? -1 : 1);
         c.ph = rand(0, TAU); c.stun = 0; c.dire = Math.random() < 0.5; c.follow = false; c.fly = null;
@@ -405,6 +531,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         { id: 'star', text: 'Starslide', gold: 3000, test: function () { return game.starslides >= 1; } },
         { id: 'courier', text: 'Snipe the courier', gold: 2000, test: function () { return game.tricksDone.courier; } },
         { id: 'nice4', text: '4 Nice Entries in a row', gold: 1500, test: function () { return game.niceStreak >= 4; } },
+        { id: 'perfect', text: 'Land a Perfect Entry (nose dead on)', gold: 1500, test: function () { return (game.perfects || 0) >= 1; } },
         { id: 'kinds6', text: '6 different tricks in one combo', gold: 2500, test: function () { return game.maxCombo >= 6 || game.chain.list.length >= 6; } },
         { id: 'runes3', text: 'Pick up 3 runes', gold: 1500, test: function () { return game.runesGot >= 3; } },
         { id: 'pull3', text: 'Pull 3 creeps out in one jump', gold: 2000, test: function () { return game.maxPull >= 3; } },
@@ -454,6 +581,10 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         if (game.gold > high) { high = game.gold; newRecord = true; saveHigh(high); }
         heroRecord = game.gold > 0 && game.gold > loadHeroBest(hero().id);
         if (heroRecord) saveHeroBest(hero().id, game.gold);
+        var sc = modeScore();
+        game.modeBest = sc > 0 && sc > loadModeBest(mode().id);
+        if (game.modeBest) saveModeBest(mode().id, sc);
+        game.medal = medalFor(sc);
         sfx.end();
       }
 
@@ -511,6 +642,15 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         }
       }
       function addGold(n) { game.gold += n; }
+      // a beat of freeze-frame plus an optional screen flash, for the moments that should land hard
+      function punch(stop, fa, fc) {
+        hitstop = Math.max(hitstop, stop);
+        if (fa) { flashA = Math.max(flashA, fa); flashC = fc || '#ffffff'; }
+      }
+      // coins burst from the hero and fly into the gold counter
+      function flyCoins(n) {
+        for (var i = 0; i < n; i++) coinFly.push({ x: lastPS[0], y: lastPS[1], vx: rand(-420, 420), vy: rand(-520, -160), t: -i * 0.035, sx: 0, sy: 0 });
+      }
 
       // ---------- gameplay ----------
       // ---------- hero abilities (Shift / Space) ----------
@@ -647,7 +787,8 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         var ch = game.chain;
         if (ch.total > 0 && state === 'play') {
           var pts = Math.round(ch.total * Math.max(1, ch.mult));
-          addGold(pts);
+          addGold(pts); flyCoins(Math.min(14, 3 + Math.floor(Math.sqrt(pts) / 6)));
+          if (pts >= 3000) punch(0.06, 0.18, '#ffe9a0');
           popup(p.x, p.y, '+' + pts, '#ffd34d', 34, { dy: -150, gold: true, follow: true, max: 2 });
           popup(p.x, p.y, ch.total + ' x ' + ch.mult.toFixed(2), '#fff3c0', 18, { dy: -116, follow: true, max: 2 });
           sfx.coin();
@@ -668,6 +809,11 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         p.sq = 0.16; p.sqv = 0;
         if (sp > 300) { spray(p.x, sp / PXF, { k: 1.2 }); if (state === 'play') sfx.splash(false); }
         if (state !== 'play') return;
+        if (mode().id === 'highjump' && sp > 300 && game.time > 0) {
+          game.jumps++;
+          announce(game.jumps >= 3 ? 'LAST JUMP!' : 'JUMP ' + game.jumps + ' OF 3', '#7ff3ff');
+          if (game.jumps >= 3) { game.time = 0; game.overtime = true; }
+        }
         p.sinceJump = 0;
         if (p.betweenJumps) {
           if (p.dir !== p.entryDir) addTrick('reversal');
@@ -722,7 +868,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
           if (play) {
             var lostB = game.boost > 0 || game.slideBoost > 0;
             game.boost = 0; game.slideBoost = 0;
-            shake = Math.max(shake, 16);
+            shake = Math.max(shake, 16); punch(0.08, 0.22, '#ff6a50');
             popup(p.x, 0, backwards ? 'TAIL FIRST!' : 'BELLY FLOP!', '#ff5a4a', 32, { dy: -120, max: 1.8, rise: 22, amin: 420 });
             if (lostB) popup(p.x, 0, 'Boost lost', '#ffb3a8', 20, { dy: -84, max: 1.6, rise: 22, amin: 420 });
             sfx.flop(); game.niceStreak = 0;
@@ -730,15 +876,25 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
           }
         } else {
           p.sp = sp; p.cvx = p.cvy = 0;
-          spray(p.x, Math.max(Math.abs(p.vy) / PXF * (d * 180 / Math.PI) / 100 * 2.5, 3), { k: 1.6 });
+          var perfect = !backwards && d < PERFECT_ANG && p.airTime > NICE_AIR;
+          // a perfect rip barely splashes: just a crisp ring and a column of bubbles
+          spray(p.x, Math.max(Math.abs(p.vy) / PXF * (d * 180 / Math.PI) / 100 * 2.5, 3) * (perfect ? 0.4 : 1), { k: 1.6 });
+          if (perfect) { bubbleBurst(p.x, 50, 36, 90); ripple(p.x, 40); }
           p.sq = 0.24; p.sqv = 0; p.cav = 0.45;
           if (play) sfx.splash(false);
           if (real && play && p.airTime > NICE_AIR) {
-            var gain = (2 + game.chain.list.length / 3) * PXF;
+            var gain = (2 + game.chain.list.length / 3) * PXF * (perfect ? 1.6 : 1);
             game.boost += gain;
             addTrick('nice'); game.niceStreak++;
+            if (perfect) { addTrick('perfect'); game.perfects = (game.perfects || 0) + 1; }
             if (p.carousel) addTrick('carnival');
-            popup(p.x, 0, 'Nice Entry!  top speed +' + Math.round(gain), '#9dffb0', 22, { dy: -120, max: 1.8, rise: 22, amin: 420 });
+            if (perfect) {
+              popup(p.x, 0, 'PERFECT ENTRY!', '#fff07a', 34, { dy: -150, max: 1.9, rise: 22, amin: 420 });
+              popup(p.x, 0, 'top speed +' + Math.round(gain), '#9dffb0', 20, { dy: -112, max: 1.8, rise: 22, amin: 420 });
+              rings.push({ x: p.x, r: 0, max: 300, life: 0, dur: 0.55, c: '#fff07a' });
+              sparks(p.x, 0, '#fff6c2', 26, 520);
+              punch(0.07, 0.2, '#e8fbff'); sfx.perfect();
+            } else popup(p.x, 0, 'Nice Entry!  top speed +' + Math.round(gain), '#9dffb0', 22, { dy: -120, max: 1.8, rise: 22, amin: 420 });
             if (p.flips >= 2) crush(p.flips);
           }
         }
@@ -937,7 +1093,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         addGold(bonus);
         rings.push({ x: p.x, r: 0, max: 520 + n * 90, life: 0, dur: 0.9 });
         rings.push({ x: p.x, r: 0, max: 320 + n * 60, life: -0.12, dur: 0.8 });
-        shake = Math.max(shake, 12 + n * 3);
+        shake = Math.max(shake, 12 + n * 3); punch(0.09 + n * 0.01, 0.3, '#c8fbff');
         popup(p.x, 0, hero().ult, '#7ff3ff', 30, { dy: -200, max: 2, rise: 22, amin: 420 });
         popup(p.x, 0, '+' + bonus, '#ffd34d', 26, { dy: -166, gold: true, max: 2, rise: 22, amin: 420 });
         sparks(p.x, 0, '#bff9ff', 40, 700);
@@ -1084,6 +1240,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       }
 
       function updateWorld(dt) {
+        updateLife(dt);
         // runes
         for (var i = 0; i < runes.length; i++) {
           var r = runes[i];
@@ -1239,16 +1396,39 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
 
       function update(dt) {
         t += dt;
+        selPulse = Math.max(0, selPulse - dt * 4);
         if (state === 'play' && (!focused || paused)) return; // paused, or waiting for focus
         var steps = Math.ceil(dt / (1 / 120)), h = dt / steps;
         var inp = state === 'play' ? (game.ending ? {} : inputNow()) : state === 'title' ? aiInput() : {};
         // Siren Song: the world (and you) run slow, the round clock doesn't
         var real = dt;
+        flashA = Math.max(0, flashA - real * 2.6);
+        goldPulse = Math.max(0, goldPulse - real * 4); comboPulse = Math.max(0, comboPulse - real * 5);
+        if (game) {
+          var gd = game.gold - goldShown;
+          goldShown = Math.abs(gd) < 1 ? game.gold : goldShown + gd * Math.min(1, real * 9);
+          if (game.chain.total !== comboSeen) { if (game.chain.total > comboSeen) comboPulse = 1; comboSeen = game.chain.total; }
+        }
+        for (var cf = coinFly.length - 1; cf >= 0; cf--) {
+          var co = coinFly[cf]; co.t += real;
+          if (co.t < 0) continue;
+          if (co.t < 0.22) { co.x += co.vx * real; co.y += co.vy * real; co.vy += 1400 * real; co.sx = co.x; co.sy = co.y; }
+          else {
+            var u = Math.min(1, (co.t - 0.22) / 0.38), e = u * u * (3 - 2 * u);
+            co.x = co.sx + (48 - co.sx) * e; co.y = co.sy + (43 - co.sy) * e - Math.sin(u * Math.PI) * 60;
+            if (u >= 1) { coinFly.splice(cf, 1); goldPulse = 1; sfx.tick(cf); }
+          }
+        }
+        var sp0 = p ? Math.hypot(p.vx, p.vy) : 0;
+        speedFx += (clamp((sp0 - 1500) / 1500, 0, 1) - speedFx) * Math.min(1, real * 4);
+        // hit-stop: the world nearly freezes for a beat (the round clock keeps going)
+        if (hitstop > 0) { hitstop = Math.max(0, hitstop - real); dt *= 0.06; h *= 0.06; }
         if (game.slow > 0) { game.slow = Math.max(0, game.slow - real); dt *= 0.45; h *= 0.45; }
         for (var s = 0; s < steps; s++) updatePlayer(h, inp);
         updateHook(dt);
         if (state === 'play') {
-          game.time -= real;
+          game.elapsed += real;
+          if (mode().id === 'freestyle') game.time -= real;
           game.dismount = Math.max(0, game.dismount - dt);
           game.sprintCD = Math.max(0, game.sprintCD - real);
           game.sprintT = Math.max(0, game.sprintT - dt);
@@ -1908,10 +2088,92 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         for (var i = 0; i < HEROES.length; i++) if (HEROES[i].id === want) heroIdx = i;
       })();
       function hero() { return HEROES[heroIdx]; }
-      function pickHero(d) {
-        heroIdx = (heroIdx + d + HEROES.length) % HEROES.length;
+      // ---------- game modes ----------
+      var MODES = [
+        { id: 'freestyle', name: 'Freestyle', desc: 'Beat the clock: score as much gold as you can', medals: [10000, 30000, 75000], unit: 'gold' },
+        { id: 'highjump', name: 'High Jump', desc: 'Three jumps. Only your highest counts', medals: [2869, 6194, 10944], unit: 'm' },
+        { id: 'endless', name: 'Endless', desc: 'No clock, no pressure. R ends the run', medals: null, unit: 'gold' }
+      ];
+      var modeIdx = 0;
+      try { var savedMode = window.localStorage.getItem(HS_KEY + '.mode'); MODES.forEach(function (m, i) { if (m.id === savedMode) modeIdx = i; }); } catch (e) { /* ignore */ }
+      function mode() { return MODES[modeIdx]; }
+      function pickMode(d) {
+        modeIdx = (modeIdx + d + MODES.length) % MODES.length;
+        try { window.localStorage.setItem(HS_KEY + '.mode', mode().id); } catch (e) { /* ignore */ }
+        sfx.flip(2);
+      }
+      // a mode's score: gold, or for High Jump your best height (world units)
+      function modeScore() { return mode().id === 'highjump' ? game.maxH : game.gold; }
+      function loadModeBest(id) { try { return parseFloat(window.localStorage.getItem(HS_KEY + '.best.' + id)) || 0; } catch (e) { return 0; } }
+      function saveModeBest(id, v) { try { window.localStorage.setItem(HS_KEY + '.best.' + id, String(v)); } catch (e) { /* ignore */ } }
+      function medalFor(score) {
+        var m = mode().medals; if (!m) return -1;
+        return score >= m[2] ? 2 : score >= m[1] ? 1 : score >= m[0] ? 0 : -1;
+      }
+      function fmtScore(v) { return mode().unit === 'm' ? Math.round(v / 10) + 'm' : String(Math.round(v)); }
+      function pickHero(d) { setHero((heroIdx + d + HEROES.length) % HEROES.length); }
+      var selPulse = 0, hoverL = null;
+      // choose a hero; mid-run this swaps you in place (score, speed and cooldown carry over)
+      function setHero(i) {
+        if (i === heroIdx) return;
+        heroIdx = i; selPulse = 1;
         try { window.localStorage.setItem(HERO_KEY, HEROES[heroIdx].id); } catch (e) { /* ignore */ }
         sfx.lasthit();
+        if (state === 'play' && game) {
+          game.hook = null; game.slow = 0; game.sprintT = 0; p.anchor = false; p.glide = 0; game.swaps = (game.swaps || 0) + 1;
+          sparks(p.x, p.y, hero().color, 24, 420);
+          popup(p.x, p.y, hero().name + ' swims in!', hero().color, 24, { max: 1.4, dy: -90, follow: true });
+        }
+      }
+      var HERO_BLURB = {
+        slardar: 'In water: a huge burst of swim speed',
+        techies: 'Anywhere: blast yourself sky-high',
+        tidehunter: 'In the air: drop anchor, stun every creep around',
+        pudge: 'Anywhere: hook runes and creeps to you',
+        naga: 'Anywhere: slow time to line up tricks',
+        ranger: 'In the air: dash on the wind and glide'
+      };
+      // fighting-game style hero select: one card per hero with a live thumbnail
+      var GRID = { w: 162, h: 132, gap: 12 };
+      function gridX(i) { var tot = HEROES.length * GRID.w + (HEROES.length - 1) * GRID.gap; return LW / 2 - tot / 2 + i * (GRID.w + GRID.gap); }
+      function gridAt(lx, ly, gy) {
+        if (ly < gy || ly > gy + GRID.h) return -1;
+        for (var i = 0; i < HEROES.length; i++) if (lx >= gridX(i) && lx <= gridX(i) + GRID.w) return i;
+        return -1;
+      }
+      function drawHeroGrid(gy) {
+        for (var i = 0; i < HEROES.length; i++) {
+          var H = HEROES[i], sel = i === heroIdx, x = gridX(i), hov = !touchMode && hoverL && gridAt(hoverL[0], hoverL[1], gy) === i;
+          var sc = sel ? 1.07 + 0.07 * selPulse * selPulse : hov ? 1.03 : 1;
+          ctx.save(); ctx.translate(x + GRID.w / 2, gy + GRID.h / 2 - (sel ? 6 : 0)); ctx.scale(sc, sc); ctx.translate(-GRID.w / 2, -GRID.h / 2);
+          if (sel) { ctx.shadowColor = H.color; ctx.shadowBlur = 24; }
+          var bg = ctx.createLinearGradient(0, 0, 0, GRID.h);
+          bg.addColorStop(0, sel ? H.color : 'rgba(44,66,88,0.95)'); bg.addColorStop(1, 'rgba(6,16,28,0.96)');
+          rr(ctx, 0, 0, GRID.w, GRID.h, 12); ctx.fillStyle = bg; ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.save(); rr(ctx, 0, 0, GRID.w, GRID.h, 12); ctx.clip();
+          if (sel) {   // diagonal light stripes sweeping across the picked card
+            ctx.globalAlpha = 0.16; ctx.fillStyle = '#ffffff';
+            for (var k = 0; k < 8; k++) { var sx = ((k * 50 + t * 80) % 400) - 100; ctx.beginPath(); ctx.moveTo(sx, GRID.h); ctx.lineTo(sx + 24, GRID.h); ctx.lineTo(sx + 84, 0); ctx.lineTo(sx + 60, 0); ctx.closePath(); ctx.fill(); }
+            ctx.globalAlpha = 1;
+          }
+          ctx.save(); ctx.translate(GRID.w / 2 + 6, GRID.h / 2 - 2 + (sel ? Math.sin(t * 3) * 3 : 0)); ctx.rotate(-0.3); ctx.scale(0.74, 0.74);
+          H.draw(ctx, sel, false);
+          ctx.restore();
+          if (!sel) { ctx.fillStyle = hov ? 'rgba(4,10,20,0.12)' : 'rgba(4,10,20,0.42)'; ctx.fillRect(0, 0, GRID.w, GRID.h); }
+          ctx.fillStyle = 'rgba(4,10,20,0.78)'; ctx.fillRect(0, GRID.h - 26, GRID.w, 26);
+          hudText(H.name.toUpperCase(), GRID.w / 2, GRID.h - 8, 14, sel ? '#ffffff' : '#cfd8dc', 'center');
+          hudText(String(i + 1), 10, 22, 15, sel ? '#ffffff' : 'rgba(255,255,255,0.55)', 'left');
+          ctx.restore();
+          rr(ctx, 0, 0, GRID.w, GRID.h, 12); ctx.lineWidth = sel ? 5 : 2;
+          ctx.strokeStyle = sel ? (Math.floor(t * 6) % 2 ? '#ffd34d' : '#fff3b0') : hov ? '#ffffff' : 'rgba(255,255,255,0.3)'; ctx.stroke();
+          if (sel) {  // the P1 cursor tab
+            ctx.fillStyle = '#ff5a4a'; rr(ctx, GRID.w - 40, -12, 46, 24, 6); ctx.fill();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+            hudText('P1', GRID.w - 17, 6, 15, '#ffffff', 'center');
+          }
+          ctx.restore();
+        }
       }
       function starShape(c, x, y, r) {
         for (var i = 0; i < 10; i++) {
@@ -2150,6 +2412,13 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
           ctx.beginPath(); ctx.moveTo(left - 50, SEABED + 30);
           for (var sx2 = left - 50; sx2 <= right + 60; sx2 += 40) ctx.lineTo(sx2, SEABED + Math.sin(sx2 * 0.01) * 10);
           ctx.lineTo(right + 60, SEABED + 30); ctx.closePath(); ctx.fill();
+          // dancing caustic light on the sand
+          ctx.strokeStyle = 'rgba(255,250,210,0.22)'; ctx.lineWidth = 3;
+          var cs0 = 64, cx0 = Math.floor(left / cs0) - 1, cx1 = Math.ceil(right / cs0) + 1;
+          for (var cq = cx0; cq <= cx1; cq++) {
+            var bx0 = cq * cs0, wv = Math.sin(t * 1.4 + cq * 0.9) * 12, wv2 = Math.cos(t * 1.1 + cq * 1.7) * 6;
+            ctx.beginPath(); ctx.ellipse(bx0 + wv, SEABED + 14 + wv2 * 0.4, 26 + wv2, 6 + Math.abs(wv2) * 0.3, Math.sin(t * 0.6 + cq) * 0.2, 0, TAU); ctx.stroke();
+          }
           var dc = 170, d0 = Math.floor(left / dc) - 1, d1 = Math.ceil(right / dc) + 1;
           for (var di = d0; di <= d1; di++) {
             var hsh = hash(di), dx = di * dc + hash(di + 50) * dc;
@@ -2175,6 +2444,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
             }
           }
         }
+        drawLife(ctx, left, right, top, bottom);
         // creeps
         for (var cr = 0; cr < creeps.length; cr++) if (creeps[cr].x > left - 50 && creeps[cr].x < right + 50) drawCreep(ctx, creeps[cr]);
         // bubbles
@@ -2249,6 +2519,26 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         ctx.beginPath();
         for (var x3 = left - 50; x3 <= right + 50 + step; x3 += step) { if (x3 === left - 50) ctx.moveTo(x3, waveY(x3)); else ctx.lineTo(x3, waveY(x3)); }
         ctx.stroke();
+        // entry guide: falling toward the water, a marker shows where you'll hit and whether your nose is lined up
+        if (state === 'play' && !p.inWater && !p.slide && p.vy > 0 && p.y > -1100 && p.airTime > NICE_AIR * 0.6) {
+          var tHit = (-p.y) / Math.max(p.vy, 1), ex = p.x + p.vx * tHit;
+          var vA = Math.atan2(p.vy, p.vx), off = Math.abs(angDiff(p.ang, vA));
+          var gc = off < PERFECT_ANG ? '#fff07a' : off < NICE_ANG ? '#7dff9a' : '#ff6a50';
+          var near = clamp(1 - (-p.y) / 1100, 0, 1), ea = 0.35 + 0.55 * near;
+          ctx.globalAlpha = ea * 0.55; ctx.strokeStyle = gc; ctx.lineWidth = 3; ctx.setLineDash([10, 12]); ctx.lineDashOffset = -t * 60;
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(ex, 0); ctx.stroke(); ctx.setLineDash([]);
+          ctx.globalAlpha = ea; ctx.lineWidth = 5;
+          var bw = 46 + 30 * (1 - near) + (off < NICE_ANG ? Math.sin(t * 18) * 4 : 0);
+          ctx.beginPath(); ctx.ellipse(ex, waveY(ex), bw, bw * 0.22, 0, 0, TAU); ctx.stroke();
+          // the ideal angle as a short tick, your nose as an arrow: line them up
+          ctx.save(); ctx.translate(ex, waveY(ex) - 20);
+          ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(-Math.cos(vA) * 40, -Math.sin(vA) * 40); ctx.lineTo(0, 0); ctx.stroke();
+          ctx.strokeStyle = gc; ctx.lineWidth = 5; ctx.rotate(p.ang);
+          ctx.beginPath(); ctx.moveTo(-34, 0); ctx.lineTo(0, 0); ctx.moveTo(-10, -8); ctx.lineTo(0, 0); ctx.lineTo(-10, 8); ctx.stroke();
+          ctx.restore();
+          ctx.globalAlpha = 1;
+        }
 
         // crush rings
         for (var ri2 = 0; ri2 < rings.length; ri2++) {
@@ -2353,7 +2643,29 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
           ctx.restore();
         }
         // offscreen indicator when player above top
-        var ps = toScreen(p.x, p.y);
+        var ps = toScreen(p.x, p.y); lastPS = [clamp(ps[0], 40, LW - 40), clamp(ps[1], 40, LH - 40)];
+        // speed lines streaming past at high speed, plus a darkening vignette
+        if (speedFx > 0.02 && state !== 'title') {
+          var va = Math.atan2(p.vy, p.vx), cva = Math.cos(va), sva = Math.sin(va);
+          ctx.save(); ctx.lineCap = 'round';
+          for (var sl = 0; sl < 26; sl++) {
+            var sd = (sl * 0.618034) % 1, ph = (t * (1.4 + sd) + sd * 7) % 1;
+            var px0 = (sd * 1.37 % 1) * LW, py0 = ((sd * 5.31) % 1) * LH;
+            // only near the screen edges, so the hero stays clear
+            var dxe = px0 - LW / 2, dye = py0 - LH / 2;
+            if (Math.abs(dxe) < 300 && Math.abs(dye) < 180) continue;
+            var len = (90 + sd * 160) * speedFx, mv = (ph - 0.5) * 900;
+            var lx = px0 - cva * mv, ly = py0 - sva * mv;
+            ctx.globalAlpha = speedFx * 0.32 * Math.sin(ph * Math.PI);
+            ctx.strokeStyle = p.inWater ? '#cfefff' : '#ffffff'; ctx.lineWidth = 2 + sd * 2;
+            ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx - cva * len, ly - sva * len); ctx.stroke();
+          }
+          var vg = ctx.createRadialGradient(LW / 2, LH / 2, LH * 0.45, LW / 2, LH / 2, LW * 0.62);
+          vg.addColorStop(0, 'rgba(0,10,25,0)'); vg.addColorStop(1, 'rgba(0,10,25,' + (0.32 * speedFx).toFixed(3) + ')');
+          ctx.globalAlpha = 1; ctx.fillStyle = vg; ctx.fillRect(0, 0, LW, LH);
+          ctx.restore();
+        }
+        if (flashA > 0.005) { ctx.globalAlpha = flashA; ctx.fillStyle = flashC; ctx.fillRect(0, 0, LW, LH); ctx.globalAlpha = 1; }
         if (ps[1] < 0) { hudText('▲ ' + Math.round(-p.y / 10) + 'm', ps[0], 100, 20, '#fff', 'center'); }
 
         if (state === 'play' || state === 'results') drawHud();
@@ -2411,8 +2723,12 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
       function drawHud() {
         // gold
         panel(16, 14, 250, 58);
-        coin(48, 43, 16);
-        hudText(String(game.gold), 74, 55, 34, '#ffd34d');
+        var gp = 1 + 0.22 * goldPulse * goldPulse;
+        ctx.save(); ctx.translate(48, 43); ctx.scale(gp * (goldPulse > 0 ? Math.abs(Math.cos(goldPulse * 6)) * 0.5 + 0.5 : 1), gp); coin(0, 0, 16); ctx.restore();
+        ctx.save(); ctx.translate(74, 55); ctx.scale(gp, gp);
+        hudText(String(Math.round(goldShown)), 0, 0, 34, goldPulse > 0.3 ? '#fff3b0' : '#ffd34d');
+        ctx.restore();
+        for (var cfi = 0; cfi < coinFly.length; cfi++) { var cfo = coinFly[cfi]; if (cfo.t >= 0) coin(cfo.x, cfo.y, 11); }
         // this round's challenges
         for (var ci = 0; ci < game.challenges.length; ci++) {
           var cc = game.challenges[ci], cy = 92 + ci * 26;
@@ -2428,7 +2744,9 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         // timer
         var tm = Math.ceil(game.time), mm = Math.floor(tm / 60), ss = tm % 60;
         panel(LW / 2 - 70, 14, 140, 58);
-        if (game.time <= 0) hudText(p.inWater ? "TIME'S UP" : 'FINAL JUMP', LW / 2, 52, 24, Math.floor(t * 4) % 2 ? '#7ff3ff' : '#ffffff', 'center');
+        if (mode().id === 'endless') { var em = Math.floor(game.elapsed / 60), es = Math.floor(game.elapsed % 60); hudText('∞ ' + em + ':' + (es < 10 ? '0' : '') + es, LW / 2, 54, 28, '#9dffe0', 'center'); }
+        else if (mode().id === 'highjump' && game.time > 0) hudText('JUMP ' + Math.min(3, game.jumps + 1) + '/3', LW / 2, 53, 26, '#7ff3ff', 'center');
+        else if (game.time <= 0) hudText(p.inWater ? (mode().id === 'highjump' ? 'DONE!' : "TIME'S UP") : 'FINAL JUMP', LW / 2, 52, 24, Math.floor(t * 4) % 2 ? '#7ff3ff' : '#ffffff', 'center');
         else hudText(mm + ':' + (ss < 10 ? '0' : '') + ss, LW / 2, 56, 36, game.time < 10 && Math.floor(t * 4) % 2 ? '#ff5a4a' : '#ffffff', 'center');
         // pause button
         panel(PBTN.x, PBTN.y, PBTN.w, PBTN.h);
@@ -2444,7 +2762,10 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         var ch = game.chain;
         panel(LW - 296, 14, 280, 82);
         hudText('COMBO', LW - 280, 40, 16, '#cfd8dc');
-        hudText(ch.total ? Math.round(ch.total) + ' x ' + ch.mult.toFixed(2) : '—', LW - 32, 62, 30, ch.list.length >= 5 ? '#ff7a2a' : ch.total ? '#ffd34d' : '#ffffff', 'right');
+        var cpz = 1 + 0.28 * comboPulse * comboPulse;
+        ctx.save(); ctx.translate(LW - 32, 62); ctx.scale(cpz, cpz); ctx.rotate(-0.06 * comboPulse * Math.sin(comboPulse * 9));
+        hudText(ch.total ? Math.round(ch.total) + ' x ' + ch.mult.toFixed(2) : '—', 0, 0, 30, comboPulse > 0.5 ? '#ffffff' : ch.list.length >= 5 ? '#ff7a2a' : ch.total ? '#ffd34d' : '#ffffff', 'right');
+        ctx.restore();
         var cf = p.betweenJumps && p.inWater && ch.total ? clamp(1 - p.sinceJump / COMBO_GAP, 0, 1) : ch.total ? 1 : 0;
         ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(LW - 280, 76, 248, 8);
         ctx.fillStyle = p.rolling && p.inWater ? '#7ff3ff' : cf < 0.4 ? '#ff5a4a' : '#ffd34d'; ctx.fillRect(LW - 280, 76, 248 * cf, 8);
@@ -2489,6 +2810,26 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
           bxp += 54;
         });
 
+        // altitude meter: sea level to the Secret Shop on a log scale, a dot for every sight
+        var amTop = 236, amBot = 600, amX = LW - 22, amMax = SIGHTS[SIGHTS.length - 1].A;
+        var amY = function (h) { return amBot - (amBot - amTop) * Math.log(1 + Math.max(0, h) / 300) / Math.log(1 + amMax / 300); };
+        ctx.fillStyle = 'rgba(8,22,36,0.5)'; rr(ctx, amX - 5, amTop - 6, 10, amBot - amTop + 12, 5); ctx.fill();
+        var ag = ctx.createLinearGradient(0, amBot, 0, amTop);
+        ag.addColorStop(0, '#2b93c8'); ag.addColorStop(0.3, '#7fe3ff'); ag.addColorStop(0.45, '#123a5a'); ag.addColorStop(1, '#3a1d5a');
+        ctx.fillStyle = ag; ctx.fillRect(amX - 2, amTop, 4, amBot - amTop);
+        for (var si = 0; si < SIGHTS.length; si++) {
+          var sy2 = amY(SIGHTS[si].A), seen = game.bestSight >= si;
+          ctx.fillStyle = seen ? '#ffd34d' : 'rgba(255,255,255,0.45)';
+          ctx.beginPath(); ctx.arc(amX, sy2, seen ? 4 : 3, 0, TAU); ctx.fill();
+        }
+        var bestY = amY(game.maxH);
+        ctx.fillStyle = '#ffd34d'; ctx.fillRect(amX - 9, bestY - 1, 18, 2);
+        var curH = Math.max(0, -p.y), cy2 = amY(curH);
+        ctx.fillStyle = hero().color; ctx.strokeStyle = '#0a1e2c'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(amX - 8, cy2); ctx.lineTo(amX - 18, cy2 - 7); ctx.lineTo(amX - 18, cy2 + 7); ctx.closePath(); ctx.fill(); ctx.stroke();
+        // label the next sight while you're climbing toward it
+        if (!p.inWater && p.vy < 0 && p.sights < SIGHTS.length) hudText(SIGHTS[p.sights].name.replace('!', '') + ' ' + Math.round(SIGHTS[p.sights].A / 10) + 'm', amX - 24, amY(SIGHTS[p.sights].A) + 4, 12, 'rgba(255,255,255,0.75)', 'right');
+
         // speed bar
         var spd = Math.hypot(p.vx, p.vy);
         panel(LW - 236, LH - 56, 220, 40);
@@ -2498,51 +2839,54 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         ctx.fillRect(LW - 162, LH - 42, 134 * clamp(spd / Math.max(2000, game.topSpeed * 1.1), 0, 1), 12);
         ctx.fillStyle = '#ffffff'; ctx.fillRect(LW - 162 + 134 * clamp(capSpeed() / Math.max(2000, game.topSpeed * 1.1), 0, 1) - 1, LH - 45, 3, 18);
 
-        if (state === 'play' && focused) if (!touchMode) hudText('Esc: release keyboard  ·  P: pause  ·  M: ' + (muted ? 'unmute' : 'mute') + '  ·  R: restart', LW / 2, LH - 14, 13, 'rgba(255,255,255,0.6)', 'center');
+        if (state === 'play' && focused) if (!touchMode) hudText('Esc: release keyboard  ·  P: pause  ·  M: ' + (muted ? 'unmute' : 'mute') + '  ·  N: music ' + (musicOn ? 'off' : 'on') + '  ·  R: restart', LW / 2, LH - 14, 13, 'rgba(255,255,255,0.6)', 'center');
       }
 
       function overlay(a) { ctx.fillStyle = 'rgba(4,10,20,' + a + ')'; ctx.fillRect(0, 0, LW, LH); }
       function drawTitle() {
         overlay(0.45);
-        hudText('SLARDAR OLYMPICS', LW / 2, 170, 76, '#7ff3ff', 'center');
-        hudText(hero().tag, LW / 2, 215, 24, '#d6f6ff', 'center');
-        var lines = [
-          ['↑ / W', 'Swim  ·  ← → or A D turn / flip'],
-          ['S / ↓', 'Roll / corkscrew  ·  grab the surface or star trails'],
-          ['SHIFT / SPACE', hero().ability],
-          ['', 'Land nose-first after a real jump = Nice Entry: your top speed goes up. A flop loses it all.'],
-          ['', 'Swim up holding ↓ to tailslide; let go and press ↑ to launch. Starslides boost launches.'],
-          ['', 'New kinds of tricks raise the multiplier. Clock out? Your last jump counts until you splash down.']
-        ];
-        for (var i = 0; i < lines.length; i++) {
-          var y = 262 + i * 34;
-          if (lines[i][0]) {
-            hudText(lines[i][0], LW / 2 - 20, y, 22, '#ffd34d', 'right');
-            hudText(lines[i][1], LW / 2 + 10, y, 22, '#ffffff', 'left');
-          } else hudText(lines[i][1], LW / 2, y, 20, '#cfe9ff', 'center');
-        }
-        // hero picker
-        hudText('◀', LW / 2 - 200, 492, 40, '#ffd34d', 'center', 'middle');
-        hudText('▶', LW / 2 + 200, 492, 40, '#ffd34d', 'center', 'middle');
-        // portrait of the picked hero on a little pedestal of light, bobbing
-        var pg = ctx.createRadialGradient(LW / 2, 490, 10, LW / 2, 490, 130);
+        hudText('SLARDAR OLYMPICS', LW / 2, 104, 70, '#7ff3ff', 'center');
+        hudText('↑/W swim  ·  ←/→ turn & flip  ·  ↓/S roll, grab the surface or star trails  ·  SHIFT/SPACE ability', LW / 2, 142, 17, '#ffffff', 'center');
+        hudText('Enter nose-first after a real jump: Nice Entry (dead on = PERFECT). New tricks raise the multiplier.', LW / 2, 166, 16, '#cfe9ff', 'center');
+        hudText('CHOOSE YOUR HERO', LW / 2, 214, 24, '#ffd34d', 'center');
+        drawHeroGrid(TITLEGRID_Y);
+        // the picked hero, big, on a pedestal of light
+        var H = hero(), cy = 446;
+        var pg = ctx.createRadialGradient(LW / 2, cy + 20, 10, LW / 2, cy + 20, 160);
         pg.addColorStop(0, 'rgba(255,255,255,0.22)'); pg.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(LW / 2, 490, 150, 60, 0, 0, TAU); ctx.fill();
-        ctx.save(); ctx.translate(LW / 2 + 6, 480 + Math.sin(t * 2) * 5); ctx.rotate(Math.sin(t * 1.3) * 0.06); ctx.scale(1.1, 1.1);
-        if (sprite) { var tw = 170, th = tw * sprite.height / sprite.width; ctx.drawImage(sprite, -tw / 2, -th / 2, tw, th); } else hero().draw(ctx, true, false);
+        ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(LW / 2, cy + 20, 190, 60, 0, 0, TAU); ctx.fill();
+        var slam = 1 + 0.25 * selPulse * selPulse;
+        ctx.save(); ctx.translate(LW / 2 + 6, cy - 6 + Math.sin(t * 2) * 5); ctx.rotate(Math.sin(t * 1.3) * 0.06); ctx.scale(1.15 * slam, 1.15 * slam);
+        if (sprite) { var tw = 170, th = tw * sprite.height / sprite.width; ctx.drawImage(sprite, -tw / 2, -th / 2, tw, th); } else H.draw(ctx, true, false);
         ctx.restore();
-        hudText(hero().name, LW / 2, 540, 30, hero().color, 'center', 'middle');
-        hudText('←/→ or click arrows to change hero  ·  ' + hero().ability, LW / 2, 568, 15, '#cfe9ff', 'center');
-        var hb = loadHeroBest(hero().id);
-        if (high) hudText('Best: ' + high + ' gold' + (hb ? '   ·   ' + hero().name + ' best: ' + hb : ''), LW / 2, 594, 20, '#ffd34d', 'center');
-        if (Math.floor(t * 2) % 2 === 0) hudText(focused ? (touchMode ? 'Tap to start' : 'Press SPACE or click to start') : (touchMode ? 'Tap to play' : 'Click to play'), LW / 2, 640, 32, '#ffffff', 'center');
+        ctx.save(); ctx.translate(LW / 2, 520); ctx.scale(slam, slam);
+        hudText(H.name.toUpperCase(), 0, 0, 34, H.color, 'center', 'middle');
+        ctx.restore();
+        hudText(H.ability + '  —  ' + (HERO_BLURB[H.id] || ''), LW / 2, 552, 17, '#ffffff', 'center');
+        var hb = loadHeroBest(H.id);
+        hudText((high ? 'Best: ' + high + ' gold' : 'No record yet') + (hb ? '   ·   ' + H.name + ' best: ' + hb : '') + '   ·   ←/→ or 1-' + HEROES.length + ' hero  ·  ↑/↓ mode', LW / 2, 578, 15, '#ffd34d', 'center');
+        // mode picker
+        var mb = loadModeBest(mode().id);
+        ctx.fillStyle = 'rgba(8,22,36,0.6)'; rr(ctx, MODEBTN.x, MODEBTN.y, MODEBTN.w, MODEBTN.h, 10); ctx.fill();
+        ctx.strokeStyle = 'rgba(127,243,255,0.5)'; ctx.lineWidth = 2; ctx.stroke();
+        hudText('▲', MODEBTN.x + 22, MODEBTN.y + 18, 14, '#7ff3ff', 'center', 'middle');
+        hudText('▼', MODEBTN.x + 22, MODEBTN.y + 36, 14, '#7ff3ff', 'center', 'middle');
+        hudText(mode().name.toUpperCase(), MODEBTN.x + 44, MODEBTN.y + 25, 22, '#7ff3ff', 'left');
+        hudText(mode().desc + (mb ? '   ·   best ' + fmtScore(mb) : ''), MODEBTN.x + 44, MODEBTN.y + 44, 13, '#cfe9ff', 'left');
+        if (Math.floor(t * 2) % 2 === 0) hudText(focused ? (touchMode ? 'Tap to start' : 'Press SPACE or click to start') : (touchMode ? 'Tap to play' : 'Click to play'), LW / 2, 698, 28, '#ffffff', 'center');
       }
       function drawPaused() {
         overlay(0.5);
-        hudText('PAUSED', LW / 2, LH / 2 - 10, 64, '#ffffff', 'center');
-        hudText(!focused ? (touchMode ? 'Tap the game to resume' : 'Click the game to resume') : touchMode ? 'Tap to resume' : 'Press P (or Start) to resume', LW / 2, LH / 2 + 40, 26, '#cfe9ff', 'center');
+        hudText('PAUSED', LW / 2, 190, 64, '#ffffff', 'center');
+        hudText(!focused ? (touchMode ? 'Tap the game to resume' : 'Click the game to resume') : touchMode ? 'Tap a hero to swap  ·  tap anywhere else to resume' : 'P / Enter resumes  ·  ←/→, 1-' + HEROES.length + ' or click to swap hero', LW / 2, 236, 22, '#cfe9ff', 'center');
+        hudText('SWAP HERO', LW / 2, 300, 22, '#ffd34d', 'center');
+        drawHeroGrid(PAUSEGRID_Y);
+        hudText(hero().name + ': ' + hero().ability + '  —  ' + (HERO_BLURB[hero().id] || ''), LW / 2, PAUSEGRID_Y + GRID.h + 44, 18, hero().color, 'center');
+        hudText('Your gold, speed and cooldown carry over', LW / 2, PAUSEGRID_Y + GRID.h + 70, 15, '#cfd8dc', 'center');
       }
       var BTN = { x: LW / 2 - 130, y: 624, w: 260, h: 60 };
+      var MODEBTN = { x: LW / 2 - 230, y: 600, w: 460, h: 54 };
+      var TITLEGRID_Y = 232, PAUSEGRID_Y = 322;   // title-screen mode picker
       var RBTN = { x: LW / 2 + 80, y: 14, w: 58, h: 58 };   // in-game restart button, right of the timer
       var PBTN = { x: LW / 2 - 138, y: 14, w: 58, h: 58 };  // pause button, left of the timer
       // on-screen thumb buttons, shown once the game has been touched
@@ -2566,14 +2910,45 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         }
         ctx.globalAlpha = 1;
       }
+      // Olympic medal: bronze / silver / gold, swinging in on its ribbon
+      function drawMedal(x, y, m, age) {
+        var cols = [['#cd7f32', '#8a4f1c', '#f0b07a'], ['#c8d0d8', '#7c8792', '#ffffff'], ['#ffd34d', '#b8860b', '#fff3b0']][m];
+        var sw = Math.sin(age * 6) * Math.exp(-age * 2) * 0.5, drop = Math.min(1, age * 2.5);
+        ctx.save(); ctx.translate(x, y - 60 + 60 * backOut(drop)); ctx.rotate(sw);
+        ctx.fillStyle = '#1e6fd9'; ctx.beginPath(); ctx.moveTo(-16, -60); ctx.lineTo(-4, 0); ctx.lineTo(4, 0); ctx.lineTo(16, -60); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#e03a3a'; ctx.beginPath(); ctx.moveTo(-6, -60); ctx.lineTo(0, -10); ctx.lineTo(6, -60); ctx.closePath(); ctx.fill();
+        var g = ctx.createRadialGradient(-8, -8, 4, 0, 0, 34);
+        g.addColorStop(0, cols[2]); g.addColorStop(0.5, cols[0]); g.addColorStop(1, cols[1]);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 12, 30, 0, TAU); ctx.fill();
+        ctx.strokeStyle = cols[1]; ctx.lineWidth = 3; ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 12, 22, 0, TAU); ctx.stroke();
+        // a little trident emblem
+        ctx.strokeStyle = cols[1]; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(0, 26); ctx.lineTo(0, -2); ctx.moveTo(-8, 4); ctx.lineTo(-8, -2); ctx.moveTo(8, 4); ctx.lineTo(8, -2); ctx.moveTo(-8, 4); ctx.lineTo(8, 4); ctx.stroke();
+        // shine sweep
+        var sh = ((age * 0.6) % 1.6) - 0.3;
+        ctx.save(); ctx.beginPath(); ctx.arc(0, 12, 30, 0, TAU); ctx.clip();
+        ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.moveTo(-40 + sh * 80, -20); ctx.lineTo(-28 + sh * 80, -20); ctx.lineTo(-48 + sh * 80, 50); ctx.lineTo(-60 + sh * 80, 50); ctx.closePath(); ctx.fill();
+        ctx.restore();
+        ctx.restore();
+        hudText(['BRONZE', 'SILVER', 'GOLD'][m], x, y + 68, 16, cols[0], 'center');
+      }
       function drawResults() {
         overlay(Math.min(0.6, endTimer));
         panel(LW / 2 - 340, 96, 680, 604);
-        hudText("TIME'S UP!", LW / 2, 156, 52, '#7ff3ff', 'center');
-        coin(LW / 2 - 140, 214, 24);
-        hudText(String(game.gold), LW / 2 - 105, 232, 50, '#ffd34d', 'left');
+        var md = mode();
+        hudText(md.id === 'highjump' ? 'HIGH JUMP' : md.id === 'endless' ? 'RUN OVER' : "TIME'S UP!", LW / 2, 156, 52, '#7ff3ff', 'center');
+        if (md.id === 'highjump') {
+          hudText(fmtScore(game.maxH), LW / 2, 232, 54, '#7ff3ff', 'center');
+          coin(LW / 2 + 150, 214, 12); hudText(String(game.gold), LW / 2 + 168, 222, 22, '#ffd34d', 'left');
+        } else {
+          coin(LW / 2 - 140, 214, 24);
+          hudText(String(game.gold), LW / 2 - 105, 232, 50, '#ffd34d', 'left');
+        }
+        if (game.medal >= 0) drawMedal(LW / 2 - 270, 200, game.medal, endTimer);
         var hbest = loadHeroBest(hero().id);
-        if (newRecord) hudText('NEW HIGH SCORE!', LW / 2, 272, 24, Math.floor(t * 3) % 2 ? '#ff7a2a' : '#ffd34d', 'center');
+        if (game.modeBest && md.id === 'highjump') hudText('NEW HIGH JUMP RECORD!', LW / 2, 272, 24, Math.floor(t * 3) % 2 ? '#ff7a2a' : '#7ff3ff', 'center');
+        else if (newRecord) hudText('NEW HIGH SCORE!', LW / 2, 272, 24, Math.floor(t * 3) % 2 ? '#ff7a2a' : '#ffd34d', 'center');
         else if (heroRecord) hudText('NEW ' + hero().name.toUpperCase() + ' BEST!', LW / 2, 272, 24, Math.floor(t * 3) % 2 ? '#ff7a2a' : hero().color, 'center');
         else hudText('Best: ' + high + '   ·   ' + hero().name + ' best: ' + hbest, LW / 2, 272, 20, '#cfd8dc', 'center');
         var trick = game.bestTrick.length > 34 ? game.bestTrick.slice(0, 33) + '…' : game.bestTrick;
@@ -2617,6 +2992,11 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         pollPad();
         update(dt);
         render();
+        if (actx) {
+          musicTick();
+          var under = state !== 'title' && p.inWater && !p.slide && p.y > 30;
+          muffle.frequency.setTargetAtTime(under ? 700 : 18000, actx.currentTime, 0.08);
+        }
       }
       // Gamepad (standard mapping): stick / d-pad turn, A or stick-up = swim, B / X or stick-down = roll,
       // Y / RB = ability, Start = pause (or start / play again). Works while the game has focus, like the keyboard.
@@ -2629,17 +3009,21 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         var b = function (n) { return !!(gp.buttons[n] && gp.buttons[n].pressed); };
         var ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
         var now = { left: ax < -0.4 || b(14), right: ax > 0.4 || b(15), up: b(0) || b(7) || ay < -0.6 || b(12), down: b(1) || b(2) || b(6) || ay > 0.6 || b(13),
-          ability: b(3) || b(5), start: b(9), a: b(0) };
+          ability: b(3) || b(5), start: b(9), a: b(0), select: b(8) };
         var edge = function (k) { return now[k] && !padPrev[k]; };
         if (state === 'play') {
           if (edge('start')) { paused = !paused; }
-          if (!paused) {
+          if (edge('select')) paused = true;            // Back / Select: hero swap screen
+          if (paused) { if (edge('left')) pickHero(-1); if (edge('right')) pickHero(1); if (edge('a')) paused = false; }
+          else {
             padKeys = { left: now.left, right: now.right, up: now.up, down: now.down };
             if (edge('ability')) sprint();
           }
         } else if (state === 'title') {
           if (edge('left')) pickHero(-1);
           if (edge('right')) pickHero(1);
+          if (edge('up')) pickMode(-1);
+          if (edge('down')) pickMode(1);
           if (edge('a') || edge('start')) { audio(); startGame(); }
         } else if (state === 'results' && endTimer > 1 && (edge('a') || edge('start'))) startGame();
         padPrev = now;
@@ -2672,15 +3056,26 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         if (isNav) e.preventDefault();
         if (e.key === 'Escape') { canvas.blur(); return; }
         if (e.key === 'm' || e.key === 'M') { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.3; return; }
+        if (e.key === 'n' || e.key === 'N') { musicOn = !musicOn; if (musicBus) musicBus.gain.value = musicOn ? 0.5 : 0; try { window.localStorage.setItem(HS_KEY + '.music', musicOn ? 'on' : 'off'); } catch (er) { /* ignore */ } return; }
         if ((e.key === 'p' || e.key === 'P') && state === 'play' && !e.repeat) { paused = !paused; keys = {}; return; }
-        if (paused) return;
+        if ((e.key === 'c' || e.key === 'C') && state === 'play' && !e.repeat) { paused = true; keys = {}; return; }   // C: hero swap screen
+        var num = /^[1-9]$/.test(e.key) ? parseInt(e.key, 10) - 1 : -1;
+        if (num >= 0 && num < HEROES.length && (state === 'title' || paused) && !e.repeat) { setHero(num); return; }
+        if (paused) {
+          var pk = keyName(e);
+          if (!e.repeat && (pk === 'left' || pk === 'right')) pickHero(pk === 'left' ? -1 : 1);
+          if (e.key === 'Enter' || e.key === ' ' || e.code === 'Space') paused = false;
+          return;
+        }
         var k = keyName(e);
         if (k) keys[k] = true;
         var isSpace = e.key === ' ' || e.code === 'Space';
         if (state === 'title' && (isSpace || e.key === 'Enter')) { startGame(); return; }
         if (state === 'title' && !e.repeat && (k === 'left' || k === 'right')) { pickHero(k === 'left' ? -1 : 1); return; }
+        if (state === 'title' && !e.repeat && (k === 'up' || k === 'down')) { pickMode(k === 'up' ? -1 : 1); return; }
         if (state === 'results' && endTimer > 1 && (isSpace || e.key === 'Enter')) { startGame(); return; }
         if (state === 'play' && !e.repeat && (isSpace || e.key === 'Shift')) sprint();
+        if (state === 'play' && mode().id === 'endless' && !e.repeat && (e.key === 'r' || e.key === 'R')) { bankCombo(); endRound(); return; }
         if ((state === 'play' || state === 'results') && !e.repeat && (e.key === 'r' || e.key === 'R')) { startGame(); return; }
       }
       function onKeyUp(e) {
@@ -2704,6 +3099,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         touchKeys = tk;
       }
       function onPointerMove(e) {
+        if (e.pointerType === 'mouse') hoverL = logical(e);
         if (!touches[e.pointerId]) return;
         touches[e.pointerId] = logical(e); refreshTouch();
       }
@@ -2717,7 +3113,7 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
         try { canvas.focus({ preventScroll: true }); } catch (err) { canvas.focus(); }
         var pos = logical(e), lx = pos[0], ly = pos[1];
         if (e.pointerType === 'touch' && !touchMode) { touchMode = true; canvas.style.touchAction = 'none'; }
-        if (state === 'play' && paused) { paused = false; return; }
+        if (state === 'play' && paused) { var gi = wasFocused ? gridAt(lx, ly, PAUSEGRID_Y) : -1; if (gi >= 0) setHero(gi); else paused = false; return; }
         if (state === 'play' && wasFocused && lx >= PBTN.x && lx <= PBTN.x + PBTN.w && ly >= PBTN.y && ly <= PBTN.y + PBTN.h) { paused = true; touches = {}; refreshTouch(); return; }
         if (state === 'play' && touchMode && e.pointerType !== 'mouse') {
           var k = buttonAt(lx, ly);
@@ -2730,8 +3126,9 @@ const engine: { mount(container: HTMLElement, options?: SlardarOlympicsOptions):
           }
         }
         if (state === 'title') {
-          if (ly > 455 && ly < 530 && Math.abs(lx - (LW / 2 - 200)) < 60) pickHero(-1);
-          else if (ly > 455 && ly < 530 && Math.abs(lx - (LW / 2 + 200)) < 60) pickHero(1);
+          var ti = gridAt(lx, ly, TITLEGRID_Y);
+          if (ti >= 0) { if (ti === heroIdx && wasFocused) startGame(); else setHero(ti); }   // click a card to pick, again to go
+          else if (lx >= MODEBTN.x && lx <= MODEBTN.x + MODEBTN.w && ly >= MODEBTN.y && ly <= MODEBTN.y + MODEBTN.h) pickMode(ly < MODEBTN.y + MODEBTN.h / 2 && lx < MODEBTN.x + 40 ? -1 : 1);
           else if (wasFocused) startGame(); // first click on the title just focuses, so you can pick a hero
         }
         else if (state === 'results' && endTimer > 0.6 && lx >= BTN.x && lx <= BTN.x + BTN.w && ly >= BTN.y && ly <= BTN.y + BTN.h) startGame();
