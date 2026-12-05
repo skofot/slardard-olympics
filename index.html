@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slardar Olympics</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #061626; }
+  body { display: flex; align-items: center; justify-content: center; }
+  /* as wide as possible while the 16:9 game still fits the window height */
+  #game { width: min(100vw, 177.78vh); }
+</style>
+</head>
+<body>
+  <div id="game"></div>
+  <script src="slardar-olympics.js"></script>
+  <script>SlardarOlympics.mount(document.getElementById('game'));</script>
+</body>
+</html>
