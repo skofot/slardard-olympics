@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slardar Olympics – embed test</title>
+<style>
+  body { font-family: Georgia, serif; max-width: 980px; margin: 0 auto; padding: 24px 16px; line-height: 1.6; background: #f4f1ea; color: #222; }
+  .filler p { margin: 0 0 1em; }
+  #game { margin: 32px 0; border: 3px solid #333; }
+  .controls button { font: inherit; margin-right: 8px; }
+</style>
+</head>
+<body>
+  <h1>Host page with other content</h1>
+  <div class="filler" id="above"></div>
+
+  <h2>The game</h2>
+  <div class="controls">
+    <button id="destroy">destroy()</button>
+    <button id="remount">mount again</button>
+  </div>
+  <div id="game"></div>
+
+  <h2>More content below</h2>
+  <div class="filler" id="below"></div>
+
+  <script>
+    var lorem = 'Arrow keys and space should scroll this page normally whenever the game is not focused. ' +
+      'Click the game to give it keyboard focus; press Esc or click outside it to give the keys back to the page. ' +
+      'Scroll the game out of view and it pauses itself; resize the window and the canvas keeps a 16:9 ratio. ';
+    ['above', 'below'].forEach(function (id) {
+      var el = document.getElementById(id);
+      for (var i = 0; i < 8; i++) { var p = document.createElement('p'); p.textContent = (i + 1) + '. ' + lorem + lorem; el.appendChild(p); }
+    });
+  </script>
+  <script src="slardar-olympics.js"></script>
+  <script>
+    var instance = SlardarOlympics.mount(document.getElementById('game'));
+    document.getElementById('destroy').onclick = function () { if (instance) { instance.destroy(); instance = null; } };
+    document.getElementById('remount').onclick = function () { if (!instance) instance = SlardarOlympics.mount(document.getElementById('game')); };
+  </script>
+</body>
+</html>
