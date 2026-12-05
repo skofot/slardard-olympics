@@ -20,7 +20,7 @@
  * to tailslide, or hold it in front of a star trail to starslide. While sliding, let go of Down and press Up to launch.
  * Land nose-first after a real jump for a Nice Entry (raises your top speed); a flop loses all boosts.
  * Keep a turn key held from the moment you leave the water until a Nice Entry for a Maelstrom.
- * Shift or Space = hero ability, M = mute, Esc = release keyboard.
+ * Shift or Space = hero ability, M = mute, R = restart the round, Esc = release keyboard.
  * On the title screen Left/Right (or A/D) picks the hero.
  */
 (function () {
@@ -281,6 +281,78 @@
       ringWave += Math.PI / 2;
     }
     var ghosts = [], ghostPool = [], courier = null, courierT = 8, fireworks = 0, fireworkT = 0;
+    function drawPlayerArt(c) {
+      if (sprite) {
+        var sw2 = 170, sh2 = sw2 * sprite.height / sprite.width;
+        c.drawImage(sprite, -sw2 / 2, -sh2 / 2, sw2, sh2);
+      } else {
+        heroAnim = { ph: p.tailPh, amp: p.tailAmp, bend: p.bend };
+        hero().draw(c, p.inWater && p.swimming, state === 'play' && game.sprintT > 0);
+        heroAnim = null;
+      }
+    }
+    // 3D roll around the long axis. The body (the band within ROLL_B of the spine) is wrapped round a cylinder,
+    // so its back, stripes and belly sweep over the top and around underneath while it keeps its thickness.
+    // Everything sticking out beyond it (fins, weapons, riders) turns like a flat panel: it swings round,
+    // goes edge-on and passes behind or in front of the body. roll = 0 is exactly the plain art.
+    var ROLL_X0 = -170, ROLL_W = 320, ROLL_R = 58, ROLL_B = 18;
+    var rollArt = null, rollOut = null;
+    function drawRolled(c, roll, art) {
+      if (!rollArt) { rollArt = document.createElement('canvas'); rollOut = document.createElement('canvas'); }
+      var m = c.getTransform(), k = Math.min(4, Math.max(0.5, Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)));
+      var W = Math.ceil(ROLL_W * k), H = Math.ceil(ROLL_R * 2 * k), mid = H / 2, B = ROLL_B * k, BS = (ROLL_B - 5) * k;  // sample just inside the outline
+      if (rollArt.width !== W || rollArt.height !== H) { rollArt.width = rollOut.width = W; rollArt.height = rollOut.height = H; }
+      var a = rollArt.getContext('2d'), o = rollOut.getContext('2d');
+      a.setTransform(1, 0, 0, 1, 0, 0); a.clearRect(0, 0, W, H);
+      a.setTransform(k, 0, 0, k, -ROLL_X0 * k, ROLL_R * k);
+      art(a);
+      o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, W, H);
+      var cr = Math.cos(roll), sr = Math.sin(roll), hRow = Math.max(1, Math.abs(cr)) + 0.6;
+      // flat parts: a row at height y lands at y*cos(roll); depth -y*sin(roll) says front or back of the body
+      function panels(front) {
+        var dark = 0.35 * (1 - Math.abs(cr));
+        for (var j = 0; j < H; j++) {
+          var y = j + 0.5 - mid;
+          if (Math.abs(y) <= B || (-y * sr > 0) !== front) continue;
+          o.globalAlpha = 1;
+          o.drawImage(rollArt, 0, j, W, 1, 0, mid + y * cr - hRow / 2, W, hRow);
+        }
+        if (dark > 0.01) { o.globalCompositeOperation = 'source-atop'; o.globalAlpha = dark; o.fillStyle = '#021220'; o.fillRect(0, 0, W, H); o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1; }
+      }
+      panels(false);
+      // body: each screen row of the cylinder samples the art row the roll has carried there
+      var body = rollBody || (rollBody = document.createElement('canvas'));
+      if (body.width !== W || body.height !== H) { body.width = W; body.height = H; }
+      var bo = body.getContext('2d');
+      bo.setTransform(1, 0, 0, 1, 0, 0); bo.clearRect(0, 0, W, H);
+      var top = Math.floor(mid - B), bot = Math.ceil(mid + B);
+      for (var r = top; r < bot; r++) {
+        var yy = clamp((r + 0.5 - mid) / B, -1, 1);
+        var src = mid + Math.sin(Math.asin(yy) - roll) * (Math.abs(Math.sin(roll)) > 0.02 ? BS + (B - BS) * Math.abs(Math.cos(roll)) : B);
+        bo.drawImage(rollArt, 0, clamp(Math.floor(src), 0, H - 1), W, 1, 0, r, W, 1);
+      }
+      // a round body has the same outline from any side: clip the rolled texture to the side-on silhouette
+      bo.globalCompositeOperation = 'destination-in';
+      bo.drawImage(rollArt, 0, top, W, bot - top, 0, top, W, bot - top);
+      bo.globalCompositeOperation = 'source-over';
+      // round shading on the body: darker rims, a soft highlight up top, a bit darker while the far side shows
+      bo.globalCompositeOperation = 'source-atop';
+      bo.globalAlpha = Math.min(1, (1 - cr) * 4);
+      var far = Math.max(0, -cr) * 0.16, g = bo.createLinearGradient(0, top, 0, bot);
+      g.addColorStop(0, 'rgba(0,10,25,' + (0.45 + far).toFixed(3) + ')');
+      g.addColorStop(0.25, 'rgba(255,255,255,0.12)');
+      g.addColorStop(0.5, 'rgba(0,0,0,' + far.toFixed(3) + ')');
+      g.addColorStop(0.8, 'rgba(0,10,25,' + (0.1 + far).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(0,10,25,' + (0.5 + far).toFixed(3) + ')');
+      bo.fillStyle = g; bo.fillRect(0, top, W, bot - top);
+      bo.globalCompositeOperation = 'source-over'; bo.globalAlpha = 1;
+      o.drawImage(body, 0, 0);
+      // front panels go into their own pass so the darkening of back panels doesn't touch them
+      var keep = o; o = bo; bo.clearRect(0, 0, W, H); panels(true); o = keep;
+      o.drawImage(body, 0, 0);
+      c.drawImage(rollOut, ROLL_X0, -ROLL_R, ROLL_W, ROLL_R * 2);
+    }
+    var rollBody = null;
     function addGhost(tint, dy) {
       if (ghosts.length > 40) return;
       var cv = ghostPool.pop() || document.createElement('canvas');
@@ -1837,7 +1909,8 @@
       ctx.rotate(p.ang + p.wob);
       var cs = HERO_SCALE;
       // corkscrew = roll around the long axis; sq = squash & stretch along the body
-      ctx.scale(cs * (1 + p.sq), cs * (1 - p.sq * 0.6) * Math.cos(p.roll || 0) * (p.face || 1));
+      ctx.scale(cs * (1 + p.sq), cs * (1 - p.sq * 0.6) * (p.face || 1));
+      var rolled = Math.cos(p.roll || 0) < 0.9995;   // any roll that isn't a full turn
       if (game && game.haste > 0 && state === 'play') {
         ctx.fillStyle = 'rgba(255,80,60,0.18)';
         ctx.beginPath(); ctx.ellipse(0, 0, 100, 40, 0, 0, TAU); ctx.fill();
@@ -1851,14 +1924,8 @@
         var vbo = game.boost / PXF, ga = clamp((0.6 - 1.5 / Math.max(vbo, 0.1)) * 1.6, 0, 0.95);
         if (ga > 0) { ctx.shadowColor = 'rgba(255,255,255,' + ga.toFixed(3) + ')'; ctx.shadowBlur = Math.min(2 + vbo * 0.5, 14) * 1.9 * s * bx; }
       }
-      if (sprite) {
-        var sw2 = 170, sh2 = sw2 * sprite.height / sprite.width;
-        ctx.drawImage(sprite, -sw2 / 2, -sh2 / 2, sw2, sh2);
-      } else {
-        heroAnim = { ph: p.tailPh, amp: p.tailAmp, bend: p.bend };
-        hero().draw(ctx, p.inWater && p.swimming, state === 'play' && game.sprintT > 0);
-        heroAnim = null;
-      }
+      if (rolled) drawRolled(ctx, p.roll, drawPlayerArt);
+      else drawPlayerArt(ctx);
       ctx.restore();
 
       // underwater tint over everything below the surface
@@ -1984,6 +2051,13 @@
       panel(LW / 2 - 70, 14, 140, 58);
       if (game.time <= 0) hudText(p.inWater ? "TIME'S UP" : 'FINAL JUMP', LW / 2, 52, 24, Math.floor(t * 4) % 2 ? '#7ff3ff' : '#ffffff', 'center');
       else hudText(mm + ':' + (ss < 10 ? '0' : '') + ss, LW / 2, 56, 36, game.time < 10 && Math.floor(t * 4) % 2 ? '#ff5a4a' : '#ffffff', 'center');
+      // restart button
+      panel(RBTN.x, RBTN.y, RBTN.w, RBTN.h);
+      var rcx = RBTN.x + RBTN.w / 2, rcy = RBTN.y + RBTN.h / 2;
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(rcx, rcy, 13, -Math.PI * 0.35, Math.PI * 1.35); ctx.stroke();
+      var ra = -Math.PI * 0.35, rax = rcx + Math.cos(ra) * 13, ray = rcy + Math.sin(ra) * 13;
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(rax + 7, ray - 3); ctx.lineTo(rax - 5, ray - 8); ctx.lineTo(rax - 2, ray + 6); ctx.closePath(); ctx.fill();
       // combo: total x multiplier, banked after a second underwater
       var ch = game.chain;
       panel(LW - 296, 14, 280, 82);
@@ -2044,7 +2118,7 @@
       ctx.fillRect(LW - 162, LH - 42, 134 * clamp(spd / Math.max(2000, game.topSpeed * 1.1), 0, 1), 12);
       ctx.fillStyle = '#ffffff'; ctx.fillRect(LW - 162 + 134 * clamp(capSpeed() / Math.max(2000, game.topSpeed * 1.1), 0, 1) - 1, LH - 45, 3, 18);
 
-      if (state === 'play' && focused) hudText('Esc: release keyboard  ·  M: ' + (muted ? 'unmute' : 'mute'), LW / 2, LH - 14, 13, 'rgba(255,255,255,0.6)', 'center');
+      if (state === 'play' && focused) hudText('Esc: release keyboard  ·  M: ' + (muted ? 'unmute' : 'mute') + '  ·  R: restart', LW / 2, LH - 14, 13, 'rgba(255,255,255,0.6)', 'center');
     }
 
     function overlay(a) { ctx.fillStyle = 'rgba(4,10,20,' + a + ')'; ctx.fillRect(0, 0, LW, LH); }
@@ -2088,6 +2162,7 @@
       hudText('Click the game to resume', LW / 2, LH / 2 + 40, 26, '#cfe9ff', 'center');
     }
     var BTN = { x: LW / 2 - 130, y: 560, w: 260, h: 66 };
+    var RBTN = { x: LW / 2 + 80, y: 14, w: 58, h: 58 };   // in-game restart button, right of the timer
     function drawResults() {
       overlay(Math.min(0.6, endTimer));
       panel(LW / 2 - 330, 110, 660, 540);
@@ -2163,6 +2238,7 @@
       if (state === 'title' && !e.repeat && (k === 'left' || k === 'right')) { pickHero(k === 'left' ? -1 : 1); return; }
       if (state === 'results' && endTimer > 1 && (isSpace || e.key === 'Enter')) { startGame(); return; }
       if (state === 'play' && !e.repeat && (isSpace || e.key === 'Shift')) sprint();
+      if ((state === 'play' || state === 'results') && !e.repeat && (e.key === 'r' || e.key === 'R')) { startGame(); return; }
     }
     function onKeyUp(e) {
       var k = keyName(e);
@@ -2181,6 +2257,7 @@
         else if (wasFocused) startGame(); // first click on the title just focuses, so you can pick a hero
       }
       else if (state === 'results' && endTimer > 0.6 && lx >= BTN.x && lx <= BTN.x + BTN.w && ly >= BTN.y && ly <= BTN.y + BTN.h) startGame();
+      else if (state === 'play' && wasFocused && lx >= RBTN.x && lx <= RBTN.x + RBTN.w && ly >= RBTN.y && ly <= RBTN.y + RBTN.h) startGame();
     }
     function onFocus() { focused = true; }
     function onBlur() { focused = false; keys = {}; if (!running) render(); }
