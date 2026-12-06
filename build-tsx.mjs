@@ -51,17 +51,23 @@ export interface SlardarHeroTune {
   spineX: number; spineL: number; flex: number; turnLag: number; stiffness: number; damping: number; impact: number;
   swimWave: number; squash: number; wobble: number;
   capeStiff: number; capeDamp: number; capeLag: number; hairStiff: number; hairDamp: number; hairLag: number; flutter: number;
+  /** Body part size (p_), length (pl_) and thickness (pt_), e.g. p_head. Part names: handle.partSpec(heroId). */
+  [part: \`p_\${string}\` | \`pl_\${string}\` | \`pt_\${string}\`]: number;
 }
 export type SlardarHeroTweaks = Partial<Record<SlardarHeroId, Partial<SlardarHeroTune>>>;
 
 export interface SlardarTuneSpec {
   group: string; key: keyof SlardarHeroTune; label: string; min: number; max: number; step: number; def: number;
+  /** For body part sliders: the part's display name. */
+  part?: string;
 }
 
 export interface SlardarOlympicsHandle {
   destroy(): void;
   /** Every tunable value with its range and default. */
   tuneSpec: SlardarTuneSpec[];
+  /** The resizable body parts of a hero (size, length and thickness for each). */
+  partSpec(id: SlardarHeroId): SlardarTuneSpec[];
   heroes: { id: SlardarHeroId; name: string }[];
   /** Override values for a hero, live. Pass null to reset that hero. */
   tune(id: SlardarHeroId, values: Partial<SlardarHeroTune> | null): void;

@@ -182,13 +182,23 @@
       if (tuneCache[id]) return tuneCache[id];
       var o = {}, hd = null;
       for (var i = 0; i < TUNE_SPEC.length; i++) o[TUNE_SPEC[i].key] = TUNE_SPEC[i].def;
-      for (var j = 0; j < HEROES.length; j++) if (HEROES[j].id === id) hd = HEROES[j].tune;
+      for (var j = 0; j < HEROES.length; j++) if (HEROES[j].id === id) {
+        hd = HEROES[j].tune;
+        (HEROES[j].parts || []).forEach(function (pt) { o['p_' + pt[0]] = 1; o['pl_' + pt[0]] = 1; o['pt_' + pt[0]] = 1; });
+      }
       if (hd) Object.assign(o, hd);
       var u = userTweaks[id];
       if (u) for (var k in u) if (o.hasOwnProperty(k) && typeof u[k] === 'number' && isFinite(u[k])) o[k] = u[k];
       return (tuneCache[id] = o);
     }
     function TU() { return tuneFor(HEROES[heroIdx].id); }
+    // body part sizes: each hero's drawing wraps a part in P(), which scales it around the point where it attaches
+    function partScale(id, part) { var v = tuneFor(id)['p_' + part]; return v == null ? 1 : v; }
+    function P(c, id, part, px, py, fn) {
+      var tu = tuneFor(id), k = partScale(id, part), kx = k * (tu['pl_' + part] || 1), ky = k * (tu['pt_' + part] || 1);
+      if (kx === 1 && ky === 1) { fn(); return; }
+      c.save(); c.translate(px, py); c.scale(kx, ky); c.translate(-px, -py); fn(); c.restore();
+    }
     var autopilot = !!options.autopilot;   // the game swims for you (hero-lab preview); keeps running unfocused
 
     // ---------- DOM ----------
@@ -1861,14 +1871,18 @@
       // trident carried along the spine, prongs leading the way on the line of travel
       c.strokeStyle = '#3e2612'; c.lineWidth = 5.5; c.beginPath(); c.moveTo(-42, -2); c.lineTo(86, -2); c.stroke();
       c.strokeStyle = '#7a5030'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(-42, -3); c.lineTo(86, -3); c.stroke();
-      flukes(c, w, '#17605f', '#0b3d3d');
-      c.strokeStyle = 'rgba(11,61,61,0.6)'; c.lineWidth = 1.2;
-      c.beginPath(); c.moveTo(-64, w); c.lineTo(-86, -16 + w * 1.4); c.moveTo(-64, w); c.lineTo(-86, 16 + w * 1.4); c.stroke();
+      P(c, 'slardar', 'tail', -60, 0, function () {
+        flukes(c, w, '#17605f', '#0b3d3d');
+        c.strokeStyle = 'rgba(11,61,61,0.6)'; c.lineWidth = 1.2;
+        c.beginPath(); c.moveTo(-64, w); c.lineTo(-86, -16 + w * 1.4); c.moveTo(-64, w); c.lineTo(-86, 16 + w * 1.4); c.stroke();
+      });
       // jagged back spikes with a lighter edge
-      c.fillStyle = '#0f5455'; c.beginPath();
-      for (var i = 0; i < 6; i++) { var sx = 22 - i * 11; c.moveTo(sx + 5, -14 + i * 0.6); c.lineTo(sx - 9, -28 + i * 1.6); c.lineTo(sx - 4, -13 + i * 0.6); }
-      c.fill();
-      c.strokeStyle = '#4fd1c0'; c.lineWidth = 1; c.stroke();
+      P(c, 'slardar', 'spikes', 0, -14, function () {
+        c.fillStyle = '#0f5455'; c.beginPath();
+        for (var i = 0; i < 6; i++) { var sx = 22 - i * 11; c.moveTo(sx + 5, -14 + i * 0.6); c.lineTo(sx - 9, -28 + i * 1.6); c.lineTo(sx - 4, -13 + i * 0.6); }
+        c.fill();
+        c.strokeStyle = '#4fd1c0'; c.lineWidth = 1; c.stroke();
+      });
       sleekBody(c, w, 17, '#1d8582', '#36b3a3', '#c4f6e0', '#0b4646');
       // scale rows
       c.strokeStyle = 'rgba(8,60,60,0.4)'; c.lineWidth = 1.3;
@@ -1877,45 +1891,59 @@
       c.fillStyle = 'rgba(255,255,255,0.22)';
       for (var bb = 0; bb < 6; bb++) { c.beginPath(); c.ellipse(-30 + bb * 11, 12, 5, 2.4, 0, 0, TAU); c.fill(); }
       sheen(c, 17);
-      pectoral(c, w, '#17605f', '#0b3d3d', 16);
+      P(c, 'slardar', 'fins', 16, 8, function () {
+        pectoral(c, w, '#17605f', '#0b3d3d', 16);
+      });
       // gold neck band with rivets
       c.strokeStyle = '#a9781f'; c.lineWidth = 5; c.beginPath(); c.moveTo(31, -15); c.quadraticCurveTo(26, 0, 31, 15); c.stroke();
       c.strokeStyle = '#f2c95a'; c.lineWidth = 2; c.beginPath(); c.moveTo(30, -14); c.quadraticCurveTo(25, 0, 30, 14); c.stroke();
       c.fillStyle = '#fff3c0'; [-9, 0, 9].forEach(function (y) { c.beginPath(); c.arc(28 + Math.abs(y) * 0.2, y, 1.2, 0, TAU); c.fill(); });
-      // gills
-      c.strokeStyle = 'rgba(8,48,47,0.7)'; c.lineWidth = 1.4;
-      for (var gl = 0; gl < 3; gl++) { c.beginPath(); c.moveTo(40 - gl * 4, -6); c.quadraticCurveTo(37 - gl * 4, 0, 40 - gl * 4, 6); c.stroke(); }
-      // jaw, teeth and glowing eye
-      c.strokeStyle = '#08302f'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(70, 1); c.quadraticCurveTo(58, 5, 47, 4); c.stroke();
-      c.fillStyle = '#fff'; c.beginPath(); for (var tt = 0; tt < 3; tt++) { c.moveTo(64 - tt * 5, 2.6); c.lineTo(62 - tt * 5, 6); c.lineTo(60 - tt * 5, 3.2); } c.fill();
-      c.fillStyle = 'rgba(255,230,90,0.35)'; c.beginPath(); c.arc(52, -5, 7, 0, TAU); c.fill();
-      eye(c, 52, -5, '#ffe866', '#1a1200');
-      c.fillStyle = '#fff'; c.beginPath(); c.arc(51, -6.5, 1, 0, TAU); c.fill();
-      c.strokeStyle = '#08302f'; c.lineWidth = 2.4; c.beginPath(); c.moveTo(44, -11); c.lineTo(58, -8.5); c.stroke();
-      // trident head out front, steel with highlights
-      c.strokeStyle = '#9aa7ad'; c.fillStyle = '#d9e3e8'; c.lineWidth = 3.4;
-      c.beginPath(); c.moveTo(86, -11); c.lineTo(86, 7); c.moveTo(86, -11); c.lineTo(98, -11); c.moveTo(86, 7); c.lineTo(98, 7); c.moveTo(84, -2); c.lineTo(106, -2); c.stroke();
-      c.strokeStyle = '#eef6f8'; c.lineWidth = 1.2;
-      c.beginPath(); c.moveTo(87, -12); c.lineTo(97, -12); c.moveTo(87, 6); c.lineTo(97, 6); c.moveTo(86, -3); c.lineTo(104, -3); c.stroke();
-      c.beginPath(); c.moveTo(114, -2); c.lineTo(103, -7); c.lineTo(103, 3); c.closePath(); c.fill();
-      c.beginPath(); c.moveTo(104, -11); c.lineTo(96, -15); c.lineTo(96, -7); c.closePath(); c.moveTo(104, 7); c.lineTo(96, 3); c.lineTo(96, 11); c.closePath(); c.fill();
+      P(c, 'slardar', 'head', 42, 0, function () {
+        // gills
+        c.strokeStyle = 'rgba(8,48,47,0.7)'; c.lineWidth = 1.4;
+        for (var gl = 0; gl < 3; gl++) { c.beginPath(); c.moveTo(40 - gl * 4, -6); c.quadraticCurveTo(37 - gl * 4, 0, 40 - gl * 4, 6); c.stroke(); }
+        // jaw, teeth and glowing eye
+        c.strokeStyle = '#08302f'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(70, 1); c.quadraticCurveTo(58, 5, 47, 4); c.stroke();
+        c.fillStyle = '#fff'; c.beginPath(); for (var tt = 0; tt < 3; tt++) { c.moveTo(64 - tt * 5, 2.6); c.lineTo(62 - tt * 5, 6); c.lineTo(60 - tt * 5, 3.2); } c.fill();
+        P(c, 'slardar', 'eye', 52, -5, function () {
+          c.fillStyle = 'rgba(255,230,90,0.35)'; c.beginPath(); c.arc(52, -5, 7, 0, TAU); c.fill();
+          eye(c, 52, -5, '#ffe866', '#1a1200');
+          c.fillStyle = '#fff'; c.beginPath(); c.arc(51, -6.5, 1, 0, TAU); c.fill();
+        });
+        c.strokeStyle = '#08302f'; c.lineWidth = 2.4; c.beginPath(); c.moveTo(44, -11); c.lineTo(58, -8.5); c.stroke();
+      });
+      P(c, 'slardar', 'weapon', 86, -2, function () {
+        // trident head out front, steel with highlights
+        c.strokeStyle = '#9aa7ad'; c.fillStyle = '#d9e3e8'; c.lineWidth = 3.4;
+        c.beginPath(); c.moveTo(86, -11); c.lineTo(86, 7); c.moveTo(86, -11); c.lineTo(98, -11); c.moveTo(86, 7); c.lineTo(98, 7); c.moveTo(84, -2); c.lineTo(106, -2); c.stroke();
+        c.strokeStyle = '#eef6f8'; c.lineWidth = 1.2;
+        c.beginPath(); c.moveTo(87, -12); c.lineTo(97, -12); c.moveTo(87, 6); c.lineTo(97, 6); c.moveTo(86, -3); c.lineTo(104, -3); c.stroke();
+        c.beginPath(); c.moveTo(114, -2); c.lineTo(103, -7); c.lineTo(103, 3); c.closePath(); c.fill();
+        c.beginPath(); c.moveTo(104, -11); c.lineTo(96, -15); c.lineTo(96, -7); c.closePath(); c.moveTo(104, 7); c.lineTo(96, 3); c.lineTo(96, 11); c.closePath(); c.fill();
+      });
       if (sprinting) speedLines(c, 'rgba(127,243,255,0.7)');
     }
     function drawTide(c, swim, sprinting) {
       var w = wag(swim, 12);
       c.lineCap = 'round'; c.lineJoin = 'round';
-      // anchor towed behind on a chain, trailing along the line of travel
-      c.strokeStyle = '#4c5158'; c.lineWidth = 2.5;
-      for (var k = 0; k < 9; k++) { var cx = -44 - k * 8, cy = Math.sin(k * 0.6) * 2 + w * k / 9; c.beginPath(); c.ellipse(cx, cy, 4.5, 2.6, 0, 0, TAU); c.stroke(); }
-      c.strokeStyle = '#5b6068'; c.lineWidth = 7; c.beginPath(); c.moveTo(-116, w); c.lineTo(-144, w); c.stroke();
-      c.beginPath(); c.arc(-144, w, 14, Math.PI / 2, Math.PI * 1.5, false); c.stroke();
-      c.strokeStyle = '#9aa0a8'; c.lineWidth = 2; c.beginPath(); c.moveTo(-116, w - 2); c.lineTo(-142, w - 2); c.stroke();
-      c.fillStyle = '#5b6068'; c.beginPath();
-      c.moveTo(-144, w - 14); c.lineTo(-133, w - 22); c.lineTo(-137, w - 9); c.moveTo(-144, w + 14); c.lineTo(-133, w + 22); c.lineTo(-137, w + 9); c.fill();
-      c.lineWidth = 5; c.strokeStyle = '#5b6068'; c.beginPath(); c.moveTo(-118, w - 9); c.lineTo(-118, w + 9); c.stroke();
-      flukes(c, w, '#3f6a2e', '#22381a');
-      dorsal(c, '#3f6a2e', 0, 18);
-      c.strokeStyle = '#22381a'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(14, -12); c.quadraticCurveTo(-2, -23, -14, -30); c.stroke();
+      P(c, 'tidehunter', 'anchor', -44, 0, function () {
+        // anchor towed behind on a chain, trailing along the line of travel
+        c.strokeStyle = '#4c5158'; c.lineWidth = 2.5;
+        for (var k = 0; k < 9; k++) { var cx = -44 - k * 8, cy = Math.sin(k * 0.6) * 2 + w * k / 9; c.beginPath(); c.ellipse(cx, cy, 4.5, 2.6, 0, 0, TAU); c.stroke(); }
+        c.strokeStyle = '#5b6068'; c.lineWidth = 7; c.beginPath(); c.moveTo(-116, w); c.lineTo(-144, w); c.stroke();
+        c.beginPath(); c.arc(-144, w, 14, Math.PI / 2, Math.PI * 1.5, false); c.stroke();
+        c.strokeStyle = '#9aa0a8'; c.lineWidth = 2; c.beginPath(); c.moveTo(-116, w - 2); c.lineTo(-142, w - 2); c.stroke();
+        c.fillStyle = '#5b6068'; c.beginPath();
+        c.moveTo(-144, w - 14); c.lineTo(-133, w - 22); c.lineTo(-137, w - 9); c.moveTo(-144, w + 14); c.lineTo(-133, w + 22); c.lineTo(-137, w + 9); c.fill();
+        c.lineWidth = 5; c.strokeStyle = '#5b6068'; c.beginPath(); c.moveTo(-118, w - 9); c.lineTo(-118, w + 9); c.stroke();
+      });
+      P(c, 'tidehunter', 'tail', -60, 0, function () {
+        flukes(c, w, '#3f6a2e', '#22381a');
+      });
+      P(c, 'tidehunter', 'fins', 0, -18, function () {
+        dorsal(c, '#3f6a2e', 0, 18);
+        c.strokeStyle = '#22381a'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(14, -12); c.quadraticCurveTo(-2, -23, -14, -30); c.stroke();
+      });
       // the bulkiest of the bunch, but still a torpedo
       sleekBody(c, w, 21, '#4c7a35', '#6f9e4a', '#e2e8b0', '#22381a', 70);
       // warty texture and barnacle clusters
@@ -1926,18 +1954,26 @@
         c.fillStyle = '#8a846a'; c.beginPath(); c.arc(b[0], b[1], 1.4, 0, TAU); c.fill();
       });
       sheen(c, 21, 70);
-      pectoral(c, w, '#3f6a2e', '#22381a', 14);
+      P(c, 'tidehunter', 'flippers', 14, 8, function () {
+        pectoral(c, w, '#3f6a2e', '#22381a', 14);
+      });
       // huge grin with teeth and tongue
-      c.fillStyle = '#3a1416';
-      c.beginPath(); c.moveTo(68, 1); c.quadraticCurveTo(50, 4, 34, 2); c.quadraticCurveTo(50, 15, 66, 5); c.closePath(); c.fill();
-      c.fillStyle = '#b8484e'; c.beginPath(); c.ellipse(48, 8, 7, 2.5, 0, 0, TAU); c.fill();
-      c.fillStyle = '#fff'; c.beginPath(); for (var i = 0; i < 5; i++) { c.moveTo(64 - i * 6, 2.5); c.lineTo(62 - i * 6, 7); c.lineTo(60 - i * 6, 2.5); } c.fill();
-      eye(c, 49, -9, '#ffd34d');
-      c.fillStyle = '#fff'; c.beginPath(); c.arc(48, -10.5, 1, 0, TAU); c.fill();
-      c.strokeStyle = '#22381a'; c.lineWidth = 3.5; c.beginPath(); c.moveTo(41, -15); c.lineTo(56, -13); c.stroke();
+      P(c, 'tidehunter', 'mouth', 52, 4, function () {
+        c.fillStyle = '#3a1416';
+        c.beginPath(); c.moveTo(68, 1); c.quadraticCurveTo(50, 4, 34, 2); c.quadraticCurveTo(50, 15, 66, 5); c.closePath(); c.fill();
+        c.fillStyle = '#b8484e'; c.beginPath(); c.ellipse(48, 8, 7, 2.5, 0, 0, TAU); c.fill();
+        c.fillStyle = '#fff'; c.beginPath(); for (var i = 0; i < 5; i++) { c.moveTo(64 - i * 6, 2.5); c.lineTo(62 - i * 6, 7); c.lineTo(60 - i * 6, 2.5); } c.fill();
+      });
+      P(c, 'tidehunter', 'eye', 49, -9, function () {
+        eye(c, 49, -9, '#ffd34d');
+        c.fillStyle = '#fff'; c.beginPath(); c.arc(48, -10.5, 1, 0, TAU); c.fill();
+        c.strokeStyle = '#22381a'; c.lineWidth = 3.5; c.beginPath(); c.moveTo(41, -15); c.lineTo(56, -13); c.stroke();
+      });
       // seaweed hair streaming back
-      c.strokeStyle = '#2f8a4c'; c.lineWidth = 3.5;
-      c.beginPath(); c.moveTo(24, -19); c.quadraticCurveTo(6, -27 + w, -16, -22); c.moveTo(32, -18); c.quadraticCurveTo(16, -32, -4, -29 + w); c.moveTo(38, -17); c.quadraticCurveTo(26, -28, 12, -30 + w); c.stroke();
+      P(c, 'tidehunter', 'hair', 30, -18, function () {
+        c.strokeStyle = '#2f8a4c'; c.lineWidth = 3.5;
+        c.beginPath(); c.moveTo(24, -19); c.quadraticCurveTo(6, -27 + w, -16, -22); c.moveTo(32, -18); c.quadraticCurveTo(16, -32, -4, -29 + w); c.moveTo(38, -17); c.quadraticCurveTo(26, -28, 12, -30 + w); c.stroke();
+      });
       if (sprinting) speedLines(c, 'rgba(127,243,255,0.6)');
     }
     // Ranger: an original heroine of the wild coasts. She swims in a streamlined dive, hands pressed together out front
@@ -1960,102 +1996,142 @@
         cape.push(swing(base, 30, -8, capeAng(k / 7)));
         capeLo.push(swing([base[0] + 3, base[1] + 13 + k * 0.8 + Math.sin(flow * 1.2 - k) * 2 * wind], 30, -8, capeAng(k / 7)));
       }
-      var cg = c.createLinearGradient(30, 0, -64, 0);
-      cg.addColorStop(0, '#1f8f8a'); cg.addColorStop(1, '#2bb3a8');
-      c.fillStyle = cg; c.strokeStyle = '#145a5a'; c.lineWidth = 1.8;
-      c.beginPath(); c.moveTo(cape[0][0], cape[0][1]);
-      for (var ck = 1; ck < cape.length; ck++) c.quadraticCurveTo((cape[ck - 1][0] + cape[ck][0]) / 2, cape[ck - 1][1] - 5, cape[ck][0], cape[ck][1]);
-      var ct = cape[cape.length - 1], ca7 = capeAng(1);
-      var tc = swing([ct[0] + 4, ct[1] + 10], ct[0], ct[1], ca7 * 0.3), te = swing([ct[0] + 14, ct[1] + 12], ct[0], ct[1], ca7 * 0.3);
-      c.quadraticCurveTo(tc[0], tc[1], te[0], te[1]);
-      for (var cb = cape.length - 2; cb >= 1; cb--) c.lineTo(capeLo[cb][0], capeLo[cb][1]);
-      c.lineTo(28, -4); c.closePath(); c.fill(); c.stroke();
-      c.strokeStyle = '#ffc85a'; c.lineWidth = 2;
-      c.beginPath(); c.moveTo(ct[0] + 1, ct[1] + 1); c.quadraticCurveTo(tc[0], tc[1], te[0], te[1]); c.stroke();
+      P(c, 'ranger', 'cape', 30, -8, function () {
+        var cg = c.createLinearGradient(30, 0, -64, 0);
+        cg.addColorStop(0, '#1f8f8a'); cg.addColorStop(1, '#2bb3a8');
+        c.fillStyle = cg; c.strokeStyle = '#145a5a'; c.lineWidth = 1.8;
+        c.beginPath(); c.moveTo(cape[0][0], cape[0][1]);
+        for (var ck = 1; ck < cape.length; ck++) c.quadraticCurveTo((cape[ck - 1][0] + cape[ck][0]) / 2, cape[ck - 1][1] - 5, cape[ck][0], cape[ck][1]);
+        var ct = cape[cape.length - 1], ca7 = capeAng(1);
+        var tc = swing([ct[0] + 4, ct[1] + 10], ct[0], ct[1], ca7 * 0.3), te = swing([ct[0] + 14, ct[1] + 12], ct[0], ct[1], ca7 * 0.3);
+        c.quadraticCurveTo(tc[0], tc[1], te[0], te[1]);
+        for (var cb = cape.length - 2; cb >= 1; cb--) c.lineTo(capeLo[cb][0], capeLo[cb][1]);
+        c.lineTo(28, -4); c.closePath(); c.fill(); c.stroke();
+        c.strokeStyle = '#ffc85a'; c.lineWidth = 2;
+        c.beginPath(); c.moveTo(ct[0] + 1, ct[1] + 1); c.quadraticCurveTo(tc[0], tc[1], te[0], te[1]); c.stroke();
+      });
       // legs in a flutter kick, teal leggings and brown boots
-      var kick = swim ? Math.sin(t * 14) * 4.5 : Math.sin(t * 3) * 1.5;
-      [[-1, -2], [1, 3]].forEach(function (lg) {
-        var ky = kick * lg[0];
-        c.strokeStyle = '#174c52'; c.lineWidth = 8.5;
-        c.beginPath(); c.moveTo(-8, lg[1]); c.quadraticCurveTo(-28, lg[1] + ky * 0.5, -46, lg[1] + ky); c.stroke();
-        c.strokeStyle = '#2a8f8f'; c.lineWidth = 6.5;
-        c.beginPath(); c.moveTo(-8, lg[1]); c.quadraticCurveTo(-28, lg[1] + ky * 0.5, -46, lg[1] + ky); c.stroke();
-        c.strokeStyle = '#5a3a24'; c.lineWidth = 8; c.beginPath(); c.moveTo(-45, lg[1] + ky); c.lineTo(-56, lg[1] + ky * 1.2); c.stroke();
+      P(c, 'ranger', 'legs', -8, 0, function () {
+        var kick = swim ? Math.sin(t * 14) * 4.5 : Math.sin(t * 3) * 1.5;
+        [[-1, -2, 'legFar'], [1, 3, 'legNear']].forEach(function (lg) {
+          var ky = kick * lg[0];
+          P(c, 'ranger', lg[2], -8, lg[1], function () {
+          c.strokeStyle = '#174c52'; c.lineWidth = 8.5;
+          c.beginPath(); c.moveTo(-8, lg[1]); c.quadraticCurveTo(-28, lg[1] + ky * 0.5, -46, lg[1] + ky); c.stroke();
+          c.strokeStyle = '#2a8f8f'; c.lineWidth = 6.5;
+          c.beginPath(); c.moveTo(-8, lg[1]); c.quadraticCurveTo(-28, lg[1] + ky * 0.5, -46, lg[1] + ky); c.stroke();
+          P(c, 'ranger', 'boots', -45, lg[1] + ky, function () {
+            c.strokeStyle = '#5a3a24'; c.lineWidth = 8; c.beginPath(); c.moveTo(-45, lg[1] + ky); c.lineTo(-56, lg[1] + ky * 1.2); c.stroke();
+          });
+          });
+        });
       });
       // torso: a fitted tunic, back up, a gently curved chest on the underside, gold trim and a belt
-      var tg = c.createLinearGradient(0, -10, 0, 10);
-      tg.addColorStop(0, '#46c9bd'); tg.addColorStop(1, '#22858a');
-      c.fillStyle = tg; c.strokeStyle = '#174c52'; c.lineWidth = 2;
-      c.beginPath();
-      c.moveTo(-10, -6);
-      c.bezierCurveTo(4, -10, 22, -10, 34, -7);          // back
-      c.bezierCurveTo(38, -4, 38, 2, 33, 5);             // shoulder to collarbone
-      c.bezierCurveTo(29, 11, 17, 12, 13, 7);            // chest
-      c.bezierCurveTo(6, 6, -2, 7, -10, 6);              // waist
-      c.closePath(); c.fill(); c.stroke();
-      c.strokeStyle = 'rgba(255,255,255,0.3)'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(30, 7); c.quadraticCurveTo(23, 10, 17, 7); c.stroke();
-      c.strokeStyle = '#ffc85a'; c.lineWidth = 2; c.beginPath(); c.moveTo(34, -5); c.quadraticCurveTo(30, 3, 34, 5); c.stroke();
-      c.fillStyle = '#5a3a24'; c.fillRect(-9, -6, 6, 12);
-      c.fillStyle = '#ffc85a'; c.fillRect(-8, -2, 4, 4);
+      P(c, 'ranger', 'torso', 12, 0, function () {
+        var tg = c.createLinearGradient(0, -10, 0, 10);
+        tg.addColorStop(0, '#46c9bd'); tg.addColorStop(1, '#22858a');
+        c.fillStyle = tg; c.strokeStyle = '#174c52'; c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(-10, -6);
+        c.bezierCurveTo(4, -10, 22, -10, 34, -7);          // back
+        c.bezierCurveTo(38, -4, 38, 2, 33, 5);             // shoulder to collarbone
+        c.bezierCurveTo(29, 11, 17, 12, 13, 7);            // chest
+        c.bezierCurveTo(6, 6, -2, 7, -10, 6);              // waist
+        c.closePath(); c.fill(); c.stroke();
+        c.strokeStyle = 'rgba(255,255,255,0.3)'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(30, 7); c.quadraticCurveTo(23, 10, 17, 7); c.stroke();
+        c.strokeStyle = '#ffc85a'; c.lineWidth = 2; c.beginPath(); c.moveTo(34, -5); c.quadraticCurveTo(30, 3, 34, 5); c.stroke();
+        P(c, 'ranger', 'belt', -6, 0, function () {
+          c.fillStyle = '#5a3a24'; c.fillRect(-9, -6, 6, 12);
+          c.fillStyle = '#ffc85a'; c.fillRect(-8, -2, 4, 4);
+        });
+      });
       // arms stretched forward, hands together: the point she dives along
-      [[-3.2, '#e2b08e', '#d89a3a'], [3.2, '#f3c7a6', '#ffc85a']].forEach(function (am) {
-        var y0 = am[0];
-        c.strokeStyle = '#a8705a'; c.lineWidth = 5.2;
-        c.beginPath(); c.moveTo(32, y0 - 1); c.quadraticCurveTo(52, y0 * 0.9, 72, y0 * 0.45); c.stroke();
-        c.strokeStyle = am[1]; c.lineWidth = 3.6;
-        c.beginPath(); c.moveTo(32, y0 - 1); c.quadraticCurveTo(52, y0 * 0.9, 72, y0 * 0.45); c.stroke();
-        c.strokeStyle = am[2]; c.lineWidth = 5.4; c.beginPath(); c.moveTo(60, y0 * 0.65); c.lineTo(66, y0 * 0.55); c.stroke();
-        c.fillStyle = am[1]; c.strokeStyle = '#a8705a'; c.lineWidth = 1.1;
-        c.beginPath(); c.ellipse(76, y0 * 0.35, 5, 2.4, 0, 0, TAU); c.fill(); c.stroke();
+      P(c, 'ranger', 'arms', 32, 0, function () {
+        [[-3.2, '#e2b08e', '#d89a3a', 'armFar'], [3.2, '#f3c7a6', '#ffc85a', 'armNear']].forEach(function (am) {
+          var y0 = am[0];
+          P(c, 'ranger', am[3], 32, y0 - 1, function () {
+          c.strokeStyle = '#a8705a'; c.lineWidth = 5.2;
+          c.beginPath(); c.moveTo(32, y0 - 1); c.quadraticCurveTo(52, y0 * 0.9, 72, y0 * 0.45); c.stroke();
+          c.strokeStyle = am[1]; c.lineWidth = 3.6;
+          c.beginPath(); c.moveTo(32, y0 - 1); c.quadraticCurveTo(52, y0 * 0.9, 72, y0 * 0.45); c.stroke();
+          P(c, 'ranger', 'bracers', 63, y0 * 0.6, function () {
+            c.strokeStyle = am[2]; c.lineWidth = 5.4; c.beginPath(); c.moveTo(60, y0 * 0.65); c.lineTo(66, y0 * 0.55); c.stroke();
+          });
+          P(c, 'ranger', 'hands', 72, y0 * 0.4, function () {
+            c.fillStyle = am[1]; c.strokeStyle = '#a8705a'; c.lineWidth = 1.1;
+            c.beginPath(); c.ellipse(76, y0 * 0.35, 5, 2.4, 0, 0, TAU); c.fill(); c.stroke();
+          });
+          });
+        });
       });
       // orange shoulder guard
-      c.fillStyle = '#ff8a3d'; c.strokeStyle = '#a44d18'; c.lineWidth = 1.6;
-      c.beginPath(); c.ellipse(30, -8, 8, 5.5, -0.3, 0, TAU); c.fill(); c.stroke();
-      c.strokeStyle = '#ffd08a'; c.lineWidth = 1.2; c.beginPath(); c.arc(30, -9, 5, Math.PI * 1.1, Math.PI * 1.8); c.stroke();
+      P(c, 'ranger', 'shoulder', 30, -8, function () {
+        c.fillStyle = '#ff8a3d'; c.strokeStyle = '#a44d18'; c.lineWidth = 1.6;
+        c.beginPath(); c.ellipse(30, -8, 8, 5.5, -0.3, 0, TAU); c.fill(); c.stroke();
+        c.strokeStyle = '#ffd08a'; c.lineWidth = 1.2; c.beginPath(); c.arc(30, -9, 5, Math.PI * 1.1, Math.PI * 1.8); c.stroke();
+      });
       // big wind-blown hair streaming back over the cape
-      var hair = ['#7d73bd', '#a79de0', '#d9d2f7'];
-      for (var hl = 0; hl < 3; hl++) {
-        var top = [], ln = 4 - hl;
-        for (var hk = 0; hk <= ln; hk++) top.push(swing([46 - hk * 11, -24 + hl * 3 + hk * 1.4 + Math.sin(flow * (0.6 + wind * 0.45) - hk * 0.85 + hl * 0.7) * (0.8 + hk * 1.1) * wind], 42, -18, hairA * Math.pow(hk / 4, 1.2)));
-        c.fillStyle = hair[hl];
-        c.beginPath(); c.moveTo(top[0][0], top[0][1]);
-        for (var hq = 1; hq < top.length; hq++) c.quadraticCurveTo((top[hq - 1][0] + top[hq][0]) / 2, top[hq - 1][1] - 6, top[hq][0], top[hq][1]);
-        var tip = top[top.length - 1], ha = hairA * Math.pow(ln / 4, 1.2);
-        var h1 = swing([tip[0] + 10, tip[1] + 8 - hl], tip[0], tip[1], ha * 0.3), h2 = swing([tip[0] + 22, tip[1] + 5], tip[0], tip[1], ha * 0.3);
-        var h3 = swing([16, -8 + hl * 2], 42, -18, hairA * 0.45);
-        c.quadraticCurveTo(h1[0], h1[1], h2[0], h2[1]);
-        c.quadraticCurveTo(h3[0], h3[1], 38, -10);
-        c.closePath(); c.fill();
-      }
-      c.strokeStyle = 'rgba(255,255,255,0.45)'; c.lineWidth = 1.3;
-      for (var hs = 0; hs < 3; hs++) {
-        var s1 = swing([12, -24 + hs * 3 + Math.sin(flow - hs) * 2 * wind], 42, -18, hairA * 0.5), s2 = swing([-14 + hs * 6, -18 + hs * 4 + Math.sin(flow * 0.9 - 3 - hs) * 4 * wind], 42, -18, hairA * 0.95);
-        c.beginPath(); c.moveTo(38, -21 + hs * 3); c.quadraticCurveTo(s1[0], s1[1], s2[0], s2[1]); c.stroke();
-      }
+      P(c, 'ranger', 'hair', 42, -18, function () {
+        var hair = ['#7d73bd', '#a79de0', '#d9d2f7'];
+        for (var hl = 0; hl < 3; hl++) {
+          var top = [], ln = 4 - hl;
+          for (var hk = 0; hk <= ln; hk++) top.push(swing([46 - hk * 11, -24 + hl * 3 + hk * 1.4 + Math.sin(flow * (0.6 + wind * 0.45) - hk * 0.85 + hl * 0.7) * (0.8 + hk * 1.1) * wind], 42, -18, hairA * Math.pow(hk / 4, 1.2)));
+          c.fillStyle = hair[hl];
+          c.beginPath(); c.moveTo(top[0][0], top[0][1]);
+          for (var hq = 1; hq < top.length; hq++) c.quadraticCurveTo((top[hq - 1][0] + top[hq][0]) / 2, top[hq - 1][1] - 6, top[hq][0], top[hq][1]);
+          var tip = top[top.length - 1], ha = hairA * Math.pow(ln / 4, 1.2);
+          var h1 = swing([tip[0] + 10, tip[1] + 8 - hl], tip[0], tip[1], ha * 0.3), h2 = swing([tip[0] + 22, tip[1] + 5], tip[0], tip[1], ha * 0.3);
+          var h3 = swing([16, -8 + hl * 2], 42, -18, hairA * 0.45);
+          c.quadraticCurveTo(h1[0], h1[1], h2[0], h2[1]);
+          c.quadraticCurveTo(h3[0], h3[1], 38, -10);
+          c.closePath(); c.fill();
+        }
+        c.strokeStyle = 'rgba(255,255,255,0.45)'; c.lineWidth = 1.3;
+        for (var hs = 0; hs < 3; hs++) {
+          var s1 = swing([12, -24 + hs * 3 + Math.sin(flow - hs) * 2 * wind], 42, -18, hairA * 0.5), s2 = swing([-14 + hs * 6, -18 + hs * 4 + Math.sin(flow * 0.9 - 3 - hs) * 4 * wind], 42, -18, hairA * 0.95);
+          c.beginPath(); c.moveTo(38, -21 + hs * 3); c.quadraticCurveTo(s1[0], s1[1], s2[0], s2[1]); c.stroke();
+        }
+      });
       // head, tucked between the arms and looking ahead; goggles up on the forehead, one big eye
-      c.fillStyle = '#f7d2b4'; c.strokeStyle = '#a8705a'; c.lineWidth = 1.6;
-      c.beginPath(); c.arc(45, -11, 10.5, 0, TAU); c.fill(); c.stroke();
-      c.fillStyle = '#a79de0'; c.beginPath(); c.arc(43, -17, 9.5, Math.PI * 0.95, Math.PI * 2.05); c.fill();
-      c.fillStyle = '#d9d2f7'; c.beginPath(); c.moveTo(48, -21); c.quadraticCurveTo(56, -19, 55, -13); c.quadraticCurveTo(51, -17, 45, -18); c.closePath(); c.fill();
-      c.strokeStyle = '#3a2a1e'; c.lineWidth = 3; c.beginPath(); c.moveTo(34, -18); c.lineTo(53, -21); c.stroke();
-      c.fillStyle = '#9fe6ff'; c.strokeStyle = '#3a2a1e'; c.lineWidth = 1.5;
-      c.beginPath(); c.ellipse(48, -21, 4, 3, -0.2, 0, TAU); c.fill(); c.stroke();
-      c.beginPath(); c.ellipse(40, -20, 4, 3, -0.2, 0, TAU); c.fill(); c.stroke();
-      c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(50, -10, 4.2, 5, 0, 0, TAU); c.fill();
-      c.fillStyle = '#2b8f8a'; c.beginPath(); c.ellipse(51, -9.5, 3, 3.8, 0, 0, TAU); c.fill();
-      c.fillStyle = '#10302f'; c.beginPath(); c.ellipse(51.4, -9.3, 1.6, 2.2, 0, 0, TAU); c.fill();
-      c.fillStyle = '#ffffff'; c.beginPath(); c.arc(50.2, -11.2, 1.2, 0, TAU); c.fill();
-      c.strokeStyle = '#3a2a1e'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(46, -15); c.quadraticCurveTo(50, -16.5, 54.5, -14.5); c.stroke();
-      c.fillStyle = 'rgba(255,120,120,0.4)'; c.beginPath(); c.ellipse(48, -4.5, 3.2, 1.8, 0, 0, TAU); c.fill();
-      c.strokeStyle = '#a8584a'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(52, -3.5); c.quadraticCurveTo(54.5, -2, 56, -4); c.stroke();
+      P(c, 'ranger', 'head', 42, -6, function () {
+        c.fillStyle = '#f7d2b4'; c.strokeStyle = '#a8705a'; c.lineWidth = 1.6;
+        c.beginPath(); c.arc(45, -11, 10.5, 0, TAU); c.fill(); c.stroke();
+        P(c, 'ranger', 'bangs', 44, -14, function () {
+          c.fillStyle = '#a79de0'; c.beginPath(); c.arc(43, -17, 9.5, Math.PI * 0.95, Math.PI * 2.05); c.fill();
+          c.fillStyle = '#d9d2f7'; c.beginPath(); c.moveTo(48, -21); c.quadraticCurveTo(56, -19, 55, -13); c.quadraticCurveTo(51, -17, 45, -18); c.closePath(); c.fill();
+        });
+        P(c, 'ranger', 'goggles', 44, -20, function () {
+          c.strokeStyle = '#3a2a1e'; c.lineWidth = 3; c.beginPath(); c.moveTo(34, -18); c.lineTo(53, -21); c.stroke();
+          c.fillStyle = '#9fe6ff'; c.strokeStyle = '#3a2a1e'; c.lineWidth = 1.5;
+          c.beginPath(); c.ellipse(48, -21, 4, 3, -0.2, 0, TAU); c.fill(); c.stroke();
+          c.beginPath(); c.ellipse(40, -20, 4, 3, -0.2, 0, TAU); c.fill(); c.stroke();
+        });
+        P(c, 'ranger', 'eye', 50, -10, function () {
+          c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(50, -10, 4.2, 5, 0, 0, TAU); c.fill();
+          c.fillStyle = '#2b8f8a'; c.beginPath(); c.ellipse(51, -9.5, 3, 3.8, 0, 0, TAU); c.fill();
+          c.fillStyle = '#10302f'; c.beginPath(); c.ellipse(51.4, -9.3, 1.6, 2.2, 0, 0, TAU); c.fill();
+          c.fillStyle = '#ffffff'; c.beginPath(); c.arc(50.2, -11.2, 1.2, 0, TAU); c.fill();
+        });
+        P(c, 'ranger', 'brow', 50, -15, function () {
+          c.strokeStyle = '#3a2a1e'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(46, -15); c.quadraticCurveTo(50, -16.5, 54.5, -14.5); c.stroke();
+        });
+        P(c, 'ranger', 'cheeks', 48, -4.5, function () {
+          c.fillStyle = 'rgba(255,120,120,0.4)'; c.beginPath(); c.ellipse(48, -4.5, 3.2, 1.8, 0, 0, TAU); c.fill();
+        });
+        P(c, 'ranger', 'mouth', 54, -3.5, function () {
+          c.strokeStyle = '#a8584a'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(52, -3.5); c.quadraticCurveTo(54.5, -2, 56, -4); c.stroke();
+        });
+      });
       if (sprinting) speedLines(c, 'rgba(255,255,255,0.85)');
     }
     function drawNaga(c, swim, sprinting) {
       var w = wag(swim, 12) * 1.3;
       c.lineCap = 'round'; c.lineJoin = 'round';
       // serpent tail tapering straight back, with scale bands
-      c.fillStyle = '#1f6b5e';
-      c.beginPath(); c.moveTo(-90, w); c.quadraticCurveTo(-100, -6 + w, -114, -16 + w); c.lineTo(-104, w); c.lineTo(-114, 16 + w); c.quadraticCurveTo(-100, 6 + w, -90, w); c.closePath(); c.fill();
+      P(c, 'naga', 'tail', -90, 0, function () {
+        c.fillStyle = '#1f6b5e';
+        c.beginPath(); c.moveTo(-90, w); c.quadraticCurveTo(-100, -6 + w, -114, -16 + w); c.lineTo(-104, w); c.lineTo(-114, 16 + w); c.quadraticCurveTo(-100, 6 + w, -90, w); c.closePath(); c.fill();
+      });
       var tg = c.createLinearGradient(0, -13, 0, 13);
       tg.addColorStop(0, '#1f7a68'); tg.addColorStop(0.6, '#2f9a84'); tg.addColorStop(1, '#bfe9d2');
       c.fillStyle = tg; c.strokeStyle = '#174f45'; c.lineWidth = 2.2;
@@ -2066,26 +2142,34 @@
       sleekBody(c, 0, 14, '#3f9c8a', '#5fb8a6', '#d5f4e8', '#1f6b5e', 70);
       sheen(c, 14, 70);
       // gold armor
-      c.fillStyle = '#d6a73e'; c.beginPath(); c.ellipse(26, 2, 6, 10, 0, 0, TAU); c.fill();
-      c.fillStyle = '#f5d27a'; c.beginPath(); c.ellipse(25, 0, 2.5, 6, 0, 0, TAU); c.fill();
-      c.strokeStyle = '#8a6418'; c.lineWidth = 1.5; c.beginPath(); c.ellipse(26, 2, 6, 10, 0, 0, TAU); c.stroke();
+      P(c, 'naga', 'armor', 26, 2, function () {
+        c.fillStyle = '#d6a73e'; c.beginPath(); c.ellipse(26, 2, 6, 10, 0, 0, TAU); c.fill();
+        c.fillStyle = '#f5d27a'; c.beginPath(); c.ellipse(25, 0, 2.5, 6, 0, 0, TAU); c.fill();
+        c.strokeStyle = '#8a6418'; c.lineWidth = 1.5; c.beginPath(); c.ellipse(26, 2, 6, 10, 0, 0, TAU); c.stroke();
+      });
       // flowing red hair along the top
-      var hg = c.createLinearGradient(60, 0, -14, 0);
-      hg.addColorStop(0, '#e0453a'); hg.addColorStop(1, '#8e1f1b');
-      c.fillStyle = hg;
-      c.beginPath(); c.moveTo(62, -8); c.quadraticCurveTo(36, -26, -2, -19 + w * 0.4); c.quadraticCurveTo(-18, -16, -24, -10 + w * 0.6);
-      c.quadraticCurveTo(-4, -10, 10, -9); c.quadraticCurveTo(28, -2, 48, -6); c.closePath(); c.fill();
-      c.strokeStyle = 'rgba(255,180,150,0.6)'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(56, -11); c.quadraticCurveTo(30, -20, 0, -16 + w * 0.4); c.stroke();
+      P(c, 'naga', 'hair', 40, -8, function () {
+        var hg = c.createLinearGradient(60, 0, -14, 0);
+        hg.addColorStop(0, '#e0453a'); hg.addColorStop(1, '#8e1f1b');
+        c.fillStyle = hg;
+        c.beginPath(); c.moveTo(62, -8); c.quadraticCurveTo(36, -26, -2, -19 + w * 0.4); c.quadraticCurveTo(-18, -16, -24, -10 + w * 0.6);
+        c.quadraticCurveTo(-4, -10, 10, -9); c.quadraticCurveTo(28, -2, 48, -6); c.closePath(); c.fill();
+        c.strokeStyle = 'rgba(255,180,150,0.6)'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(56, -11); c.quadraticCurveTo(30, -20, 0, -16 + w * 0.4); c.stroke();
+      });
       // face
-      eye(c, 55, -4, '#ffe866', '#3a2a00');
+      P(c, 'naga', 'eye', 55, -4, function () {
+        eye(c, 55, -4, '#ffe866', '#3a2a00');
+      });
       c.strokeStyle = '#1f6b5e'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(70, 1); c.quadraticCurveTo(64, 3, 58, 3); c.stroke();
       // two swords held forward, close to the line of travel
-      [[-3, -4], [5, 6]].forEach(function (sw) {
-        c.strokeStyle = '#9aa7ad'; c.lineWidth = 3.6; c.beginPath(); c.moveTo(42, sw[0]); c.lineTo(102, sw[1] - 1); c.stroke();
-        c.strokeStyle = '#f2f7fa'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(44, sw[0] - 1); c.lineTo(100, sw[1] - 2); c.stroke();
+      P(c, 'naga', 'weapon', 42, 0, function () {
+        [[-3, -4], [5, 6]].forEach(function (sw) {
+          c.strokeStyle = '#9aa7ad'; c.lineWidth = 3.6; c.beginPath(); c.moveTo(42, sw[0]); c.lineTo(102, sw[1] - 1); c.stroke();
+          c.strokeStyle = '#f2f7fa'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(44, sw[0] - 1); c.lineTo(100, sw[1] - 2); c.stroke();
+        });
+        c.strokeStyle = '#d6a73e'; c.lineWidth = 4;
+        c.beginPath(); c.moveTo(42, -9); c.lineTo(42, 3); c.moveTo(42, -1); c.lineTo(42, 11); c.stroke();
       });
-      c.strokeStyle = '#d6a73e'; c.lineWidth = 4;
-      c.beginPath(); c.moveTo(42, -9); c.lineTo(42, 3); c.moveTo(42, -1); c.lineTo(42, 11); c.stroke();
       if (sprinting) speedLines(c, 'rgba(127,243,255,0.6)');
     }
     // Techies: three goblins riding a torpedo-shaped bomb with a lit fuse. Absolutely not a sea creature.
@@ -2093,17 +2177,21 @@
       var w = wag(swim, 14) * 0.4;
       c.lineCap = 'round'; c.lineJoin = 'round';
       // exhaust / propeller wash
-      if (swim) {
-        for (var e = 0; e < 3; e++) {
-          var fl = 10 + Math.sin(t * 30 + e) * 5;
-          c.fillStyle = e === 0 ? 'rgba(255,170,60,0.8)' : 'rgba(255,230,120,0.7)';
-          c.beginPath(); c.moveTo(-66, -5 + e * 5); c.lineTo(-80 - fl, e * 2 - 2); c.lineTo(-66, -1 + e * 5); c.closePath(); c.fill();
+      P(c, 'techies', 'exhaust', -66, 0, function () {
+        if (swim) {
+          for (var e = 0; e < 3; e++) {
+            var fl = 10 + Math.sin(t * 30 + e) * 5;
+            c.fillStyle = e === 0 ? 'rgba(255,170,60,0.8)' : 'rgba(255,230,120,0.7)';
+            c.beginPath(); c.moveTo(-66, -5 + e * 5); c.lineTo(-80 - fl, e * 2 - 2); c.lineTo(-66, -1 + e * 5); c.closePath(); c.fill();
+          }
         }
-      }
+      });
       // tail fins
-      c.fillStyle = '#7a2a22'; c.strokeStyle = '#3a120e'; c.lineWidth = 2;
-      c.beginPath(); c.moveTo(-50, -10); c.lineTo(-72, -24 + w); c.lineTo(-66, -4); c.closePath(); c.fill(); c.stroke();
-      c.beginPath(); c.moveTo(-50, 10); c.lineTo(-72, 24 + w); c.lineTo(-66, 4); c.closePath(); c.fill(); c.stroke();
+      P(c, 'techies', 'fins', -50, 0, function () {
+        c.fillStyle = '#7a2a22'; c.strokeStyle = '#3a120e'; c.lineWidth = 2;
+        c.beginPath(); c.moveTo(-50, -10); c.lineTo(-72, -24 + w); c.lineTo(-66, -4); c.closePath(); c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(-50, 10); c.lineTo(-72, 24 + w); c.lineTo(-66, 4); c.closePath(); c.fill(); c.stroke();
+      });
       // the bomb: riveted steel torpedo with a red nose and warning stripes
       var g = c.createLinearGradient(0, -16, 0, 16);
       g.addColorStop(0, '#5d6470'); g.addColorStop(0.45, '#9aa3ad'); g.addColorStop(1, '#3c4048');
@@ -2120,19 +2208,25 @@
       c.fillStyle = '#f4efe2'; c.beginPath(); c.arc(16, 2, 5, 0, TAU); c.fill(); c.fillRect(13.5, 5, 5, 3.5);
       c.fillStyle = '#1e2126'; c.beginPath(); c.arc(14.2, 1.5, 1.4, 0, TAU); c.arc(17.8, 1.5, 1.4, 0, TAU); c.fill();
       // lit fuse at the back with a fizzing spark
-      c.strokeStyle = '#3a2a1a'; c.lineWidth = 2; c.beginPath(); c.moveTo(-40, -12); c.quadraticCurveTo(-48, -24, -40, -30); c.stroke();
-      var sp = 3 + Math.sin(t * 40) * 1.5;
-      c.fillStyle = '#ffe36a'; c.beginPath(); c.arc(-40, -30, sp, 0, TAU); c.fill();
-      c.fillStyle = '#ff8a2a'; c.beginPath(); c.arc(-40, -30, sp * 0.5, 0, TAU); c.fill();
+      P(c, 'techies', 'fuse', -40, -12, function () {
+        c.strokeStyle = '#3a2a1a'; c.lineWidth = 2; c.beginPath(); c.moveTo(-40, -12); c.quadraticCurveTo(-48, -24, -40, -30); c.stroke();
+        var sp = 3 + Math.sin(t * 40) * 1.5;
+        c.fillStyle = '#ffe36a'; c.beginPath(); c.arc(-40, -30, sp, 0, TAU); c.fill();
+        c.fillStyle = '#ff8a2a'; c.beginPath(); c.arc(-40, -30, sp * 0.5, 0, TAU); c.fill();
+      });
       // three goblins riding on top (Squee, Spleen and Spoon), hunched down against the spray
-      [[-14, '#7c9a3a', '#b5532a'], [4, '#86a742', '#3d6aa8'], [22, '#7c9a3a', '#c8a032']].forEach(function (gb, i) {
-        var x = gb[0], bob = Math.sin(t * 8 + i * 1.7) * 1.2;
-        c.fillStyle = gb[2]; c.beginPath(); c.ellipse(x, -18 + bob, 6, 5, 0, 0, TAU); c.fill();
-        c.fillStyle = gb[1]; c.beginPath(); c.arc(x + 4, -25 + bob, 5.2, 0, TAU); c.fill();
-        c.beginPath(); c.moveTo(x + 1, -27 + bob); c.lineTo(x - 7, -34 + bob); c.lineTo(x + 2, -30 + bob); c.closePath(); c.fill();
-        c.fillStyle = '#2b3a4a'; c.beginPath(); c.ellipse(x + 6, -26 + bob, 3.6, 2.4, 0, 0, TAU); c.fill();
-        c.fillStyle = 'rgba(160,220,255,0.9)'; c.beginPath(); c.ellipse(x + 6.5, -26.3 + bob, 2.2, 1.3, 0, 0, TAU); c.fill();
-        c.fillStyle = '#5a3a1e'; c.beginPath(); c.ellipse(x + 3, -29.5 + bob, 5.5, 2, 0, Math.PI, TAU); c.fill();
+      P(c, 'techies', 'goblins', 4, -14, function () {
+        [[-14, '#7c9a3a', '#b5532a'], [4, '#86a742', '#3d6aa8'], [22, '#7c9a3a', '#c8a032']].forEach(function (gb, i) {
+          var x = gb[0], bob = Math.sin(t * 8 + i * 1.7) * 1.2;
+          c.fillStyle = gb[2]; c.beginPath(); c.ellipse(x, -18 + bob, 6, 5, 0, 0, TAU); c.fill();
+          var gh = partScale('techies', 'heads'); c.save(); c.translate(x + 4, -21 + bob); c.scale(gh, gh); c.translate(-(x + 4), -(-21 + bob));
+          c.fillStyle = gb[1]; c.beginPath(); c.arc(x + 4, -25 + bob, 5.2, 0, TAU); c.fill();
+          c.beginPath(); c.moveTo(x + 1, -27 + bob); c.lineTo(x - 7, -34 + bob); c.lineTo(x + 2, -30 + bob); c.closePath(); c.fill();
+          c.fillStyle = '#2b3a4a'; c.beginPath(); c.ellipse(x + 6, -26 + bob, 3.6, 2.4, 0, 0, TAU); c.fill();
+          c.fillStyle = 'rgba(160,220,255,0.9)'; c.beginPath(); c.ellipse(x + 6.5, -26.3 + bob, 2.2, 1.3, 0, 0, TAU); c.fill();
+          c.fillStyle = '#5a3a1e'; c.beginPath(); c.ellipse(x + 3, -29.5 + bob, 5.5, 2, 0, Math.PI, TAU); c.fill();
+          c.restore();
+        });
       });
       if (sprinting) speedLines(c, 'rgba(255,200,90,0.7)');
     }
@@ -2141,9 +2235,11 @@
       var w = wag(swim, 10);
       c.lineCap = 'round'; c.lineJoin = 'round';
       // pink inflatable dolphin: the readable, sleek part
-      c.fillStyle = '#ff7fb4';
-      c.beginPath(); c.moveTo(-58, w); c.quadraticCurveTo(-72, -6 + w, -90, -20 + w * 1.4); c.quadraticCurveTo(-80, w, -90, 20 + w * 1.4); c.quadraticCurveTo(-72, 6 + w, -58, w); c.closePath(); c.fill();
-      c.strokeStyle = '#b8406f'; c.lineWidth = 2; c.stroke();
+      P(c, 'pudge', 'tail', -58, 0, function () {
+        c.fillStyle = '#ff7fb4';
+        c.beginPath(); c.moveTo(-58, w); c.quadraticCurveTo(-72, -6 + w, -90, -20 + w * 1.4); c.quadraticCurveTo(-80, w, -90, 20 + w * 1.4); c.quadraticCurveTo(-72, 6 + w, -58, w); c.closePath(); c.fill();
+        c.strokeStyle = '#b8406f'; c.lineWidth = 2; c.stroke();
+      });
       var g = c.createLinearGradient(0, -17, 0, 17);
       g.addColorStop(0, '#ff9ccb'); g.addColorStop(0.5, '#ff7fb4'); g.addColorStop(1, '#ffd2e6');
       c.fillStyle = g; sleekPath(c, w, 17, 74); c.fill();
@@ -2161,35 +2257,54 @@
       c.fillStyle = '#fff'; c.beginPath(); c.arc(55.3, -5.8, 0.9, 0, TAU); c.fill();
       // Pudge, hunched on top: stitched belly, cleaver arm, hook over the shoulder
       var bob = Math.sin(t * 6) * 1.2;
-      c.strokeStyle = '#4b4f55'; c.lineWidth = 2;
-      c.beginPath(); c.moveTo(-6, -30 + bob); c.quadraticCurveTo(-28, -34, -44, -26); c.stroke();
-      c.strokeStyle = '#9aa1aa'; c.lineWidth = 3; c.beginPath(); c.arc(-48, -22, 6, -Math.PI * 0.2, Math.PI * 1.1); c.stroke();
-      var pg = c.createRadialGradient(4, -26 + bob, 2, 6, -22 + bob, 18);
-      pg.addColorStop(0, '#e9b6a0'); pg.addColorStop(1, '#a8705e');
-      c.fillStyle = pg; c.beginPath(); c.ellipse(4, -24 + bob, 17, 13, -0.1, 0, TAU); c.fill();
-      c.strokeStyle = '#6a3f33'; c.lineWidth = 1.6; c.stroke();
-      c.strokeStyle = '#5a2a22'; c.lineWidth = 1.2;
-      c.beginPath(); c.moveTo(-2, -32 + bob); c.lineTo(8, -16 + bob); for (var k = 0; k < 4; k++) { c.moveTo(-1 + k * 2.6 - 3, -29 + k * 3.6 + bob); c.lineTo(-1 + k * 2.6 + 3, -30 + k * 3.6 + bob); } c.stroke();
-      c.fillStyle = '#6b6f3a'; c.beginPath(); c.ellipse(-8, -18 + bob, 8, 5, 0.3, 0, TAU); c.fill();
-      // head
-      c.fillStyle = '#c99079'; c.beginPath(); c.arc(20, -33 + bob, 8, 0, TAU); c.fill();
-      c.strokeStyle = '#6a3f33'; c.lineWidth = 1.4; c.stroke();
-      c.fillStyle = '#fff'; c.beginPath(); c.moveTo(24, -30 + bob); c.lineTo(26, -26 + bob); c.lineTo(27, -30 + bob); c.fill();
-      c.fillStyle = '#ffd34d'; c.beginPath(); c.arc(24, -35 + bob, 1.6, 0, TAU); c.fill();
-      // cleaver held forward
-      c.strokeStyle = '#a8705e'; c.lineWidth = 5; c.beginPath(); c.moveTo(16, -20 + bob); c.lineTo(30, -16 + bob); c.stroke();
-      c.fillStyle = '#c6ccd3'; c.beginPath(); c.moveTo(30, -24 + bob); c.lineTo(42, -24 + bob); c.lineTo(42, -12 + bob); c.lineTo(30, -14 + bob); c.closePath(); c.fill();
-      c.strokeStyle = '#6d747c'; c.lineWidth = 1.2; c.stroke();
+      P(c, 'pudge', 'rider', 4, -12, function () {
+        P(c, 'pudge', 'hook', -6, -30, function () {
+          c.strokeStyle = '#4b4f55'; c.lineWidth = 2;
+          c.beginPath(); c.moveTo(-6, -30 + bob); c.quadraticCurveTo(-28, -34, -44, -26); c.stroke();
+          c.strokeStyle = '#9aa1aa'; c.lineWidth = 3; c.beginPath(); c.arc(-48, -22, 6, -Math.PI * 0.2, Math.PI * 1.1); c.stroke();
+        });
+        P(c, 'pudge', 'belly', 4, -13, function () {
+          var pg = c.createRadialGradient(4, -26 + bob, 2, 6, -22 + bob, 18);
+          pg.addColorStop(0, '#e9b6a0'); pg.addColorStop(1, '#a8705e');
+          c.fillStyle = pg; c.beginPath(); c.ellipse(4, -24 + bob, 17, 13, -0.1, 0, TAU); c.fill();
+          c.strokeStyle = '#6a3f33'; c.lineWidth = 1.6; c.stroke();
+          c.strokeStyle = '#5a2a22'; c.lineWidth = 1.2;
+          c.beginPath(); c.moveTo(-2, -32 + bob); c.lineTo(8, -16 + bob); for (var k = 0; k < 4; k++) { c.moveTo(-1 + k * 2.6 - 3, -29 + k * 3.6 + bob); c.lineTo(-1 + k * 2.6 + 3, -30 + k * 3.6 + bob); } c.stroke();
+          c.fillStyle = '#6b6f3a'; c.beginPath(); c.ellipse(-8, -18 + bob, 8, 5, 0.3, 0, TAU); c.fill();
+        });
+        // head
+        P(c, 'pudge', 'head', 16, -28, function () {
+          c.fillStyle = '#c99079'; c.beginPath(); c.arc(20, -33 + bob, 8, 0, TAU); c.fill();
+          c.strokeStyle = '#6a3f33'; c.lineWidth = 1.4; c.stroke();
+          c.fillStyle = '#fff'; c.beginPath(); c.moveTo(24, -30 + bob); c.lineTo(26, -26 + bob); c.lineTo(27, -30 + bob); c.fill();
+          c.fillStyle = '#ffd34d'; c.beginPath(); c.arc(24, -35 + bob, 1.6, 0, TAU); c.fill();
+        });
+        // cleaver held forward
+        P(c, 'pudge', 'weapon', 16, -20, function () {
+          c.strokeStyle = '#a8705e'; c.lineWidth = 5; c.beginPath(); c.moveTo(16, -20 + bob); c.lineTo(30, -16 + bob); c.stroke();
+          c.fillStyle = '#c6ccd3'; c.beginPath(); c.moveTo(30, -24 + bob); c.lineTo(42, -24 + bob); c.lineTo(42, -12 + bob); c.lineTo(30, -14 + bob); c.closePath(); c.fill();
+          c.strokeStyle = '#6d747c'; c.lineWidth = 1.2; c.stroke();
+        });
+      });
       if (sprinting) speedLines(c, 'rgba(160,255,120,0.6)');
     }
     var HEROES = [
-      { id: 'slardar', name: 'Slardar', ability: 'Guardian Sprint', ult: 'SLITHEREEN CRUSH!', color: '#36b3a3', tag: 'The Slithereen Guard goes for gold', draw: function (c, a, b) { drawSlardar(c, a, b); } },
-      { id: 'techies', name: 'Techies', ability: 'Blast Off', ult: 'PROXIMITY MINES!', color: '#c8a032', tag: 'Squee, Spleen and Spoon go for a swim. On a bomb.', draw: drawTechies },
-      { id: 'tidehunter', name: 'Tidehunter', ability: 'Anchor Drop', ult: 'RAVAGE!', color: '#6f9e4a', tag: 'The Leviathan wants that gold', draw: drawTide },
-      { id: 'pudge', name: 'Pudge', ability: 'Meat Hook', ult: 'DISMEMBER!', color: '#ff7fb4', tag: 'Fresh meat... on a pool float!', draw: drawPudge },
-      { id: 'naga', name: 'Naga Siren', ability: 'Siren Song', ult: 'SONG OF THE SIREN!', color: '#2f9a84', tag: 'The Slithereen royal guard dives in', draw: drawNaga },
+      { id: 'slardar', name: 'Slardar', ability: 'Guardian Sprint', ult: 'SLITHEREEN CRUSH!', color: '#36b3a3', tag: 'The Slithereen Guard goes for gold', draw: function (c, a, b) { drawSlardar(c, a, b); },
+        parts: [['head', 'Head'], ['eye', 'Eye'], ['weapon', 'Trident head'], ['spikes', 'Back spikes'], ['fins', 'Fins'], ['tail', 'Tail']] },
+      { id: 'techies', name: 'Techies', ability: 'Blast Off', ult: 'PROXIMITY MINES!', color: '#c8a032', tag: 'Squee, Spleen and Spoon go for a swim. On a bomb.', draw: drawTechies,
+        parts: [['goblins', 'Goblins'], ['heads', 'Goblin heads'], ['fuse', 'Fuse'], ['fins', 'Fins'], ['exhaust', 'Exhaust']] },
+      { id: 'tidehunter', name: 'Tidehunter', ability: 'Anchor Drop', ult: 'RAVAGE!', color: '#6f9e4a', tag: 'The Leviathan wants that gold', draw: drawTide,
+        parts: [['eye', 'Eye'], ['mouth', 'Mouth'], ['hair', 'Seaweed hair'], ['fins', 'Back fin'], ['flippers', 'Flippers'], ['tail', 'Tail'], ['anchor', 'Anchor']] },
+      { id: 'pudge', name: 'Pudge', ability: 'Meat Hook', ult: 'DISMEMBER!', color: '#ff7fb4', tag: 'Fresh meat... on a pool float!', draw: drawPudge,
+        parts: [['rider', 'Pudge (whole)'], ['head', 'Head'], ['belly', 'Belly'], ['weapon', 'Cleaver'], ['hook', 'Hook'], ['tail', 'Float tail']] },
+      { id: 'naga', name: 'Naga Siren', ability: 'Siren Song', ult: 'SONG OF THE SIREN!', color: '#2f9a84', tag: 'The Slithereen royal guard dives in', draw: drawNaga,
+        parts: [['eye', 'Eye'], ['hair', 'Hair'], ['armor', 'Armor'], ['weapon', 'Swords'], ['tail', 'Tail fin']] },
       { id: 'ranger', name: 'Ranger', ability: 'Gust Dash', ult: 'CYCLONE!', color: '#ffc85a', tag: 'A wild-coast ranger who swims with the wind at her back', draw: drawRanger,
-        tune: { spineX: 46, spineL: 120, flex: 1.35 } }   // a person: the whole back and waist flex, from the neck down
+        tune: { spineX: 46, spineL: 120, flex: 1.35 },
+        parts: [['head', 'Head'], ['eye', 'Eye'], ['brow', 'Eyebrow'], ['cheeks', 'Cheeks'], ['mouth', 'Mouth'], ['goggles', 'Goggles'],
+          ['bangs', 'Bangs'], ['hair', 'Hair (flowing)'], ['torso', 'Torso'], ['belt', 'Belt'], ['shoulder', 'Shoulder guard'],
+          ['arms', 'Both arms'], ['armNear', 'Near arm'], ['armFar', 'Far arm'], ['bracers', 'Bracers'], ['hands', 'Hands'],
+          ['legs', 'Both legs'], ['legNear', 'Near leg'], ['legFar', 'Far leg'], ['boots', 'Boots'], ['cape', 'Cape']] }   // a person: the whole back and waist flex, from the neck down
     ];
     var heroIdx = 0;
     (function () {
@@ -3269,6 +3384,19 @@
     return {
       /** Every tunable value: [{ group, key, label, min, max, step, def }]. */
       tuneSpec: TUNE_SPEC.map(function (d) { return Object.assign({}, d); }),
+      /** The resizable body parts of a hero: [{ group, key: 'p_head', label, min, max, step, def }]. */
+      partSpec: function (id) {
+        for (var i = 0; i < HEROES.length; i++) if (HEROES[i].id === id) {
+          var out = [];
+          (HEROES[i].parts || []).forEach(function (pt) {
+            out.push({ group: 'Body parts', part: pt[1], key: 'p_' + pt[0], label: pt[1] + ' size', min: 0.3, max: 2.5, step: 0.01, def: 1 });
+            out.push({ group: 'Body parts', part: pt[1], key: 'pl_' + pt[0], label: pt[1] + ' length', min: 0.4, max: 2.2, step: 0.01, def: 1 });
+            out.push({ group: 'Body parts', part: pt[1], key: 'pt_' + pt[0], label: pt[1] + ' thickness', min: 0.4, max: 2.2, step: 0.01, def: 1 });
+          });
+          return out;
+        }
+        return [];
+      },
       heroes: HEROES.map(function (h) { return { id: h.id, name: h.name }; }),
       /** Override look & feel values for a hero, live: tune('ranger', { flex: 2 }). Pass null to reset that hero. */
       tune: function (id, values) {
